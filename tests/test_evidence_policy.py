@@ -140,7 +140,7 @@ def test_institutional_metrics_report(tmp_path):
         assert metrics["validation_results_total"] == 2
         assert metrics["negative_results_retained"] == 1
         assert 0 < metrics["negative_retention_rate"] < 1
-        assert metrics["episodes"] == 2 and metrics["closed"] == 2
+        assert metrics["episodes"] == 2 and metrics["closed"] == 0  # unattested legacy rows
         assert metrics["evidence_weighted"]["evidence_weighted_j"] > 0.0
     finally:
         reset_shared_instances()
