@@ -418,6 +418,11 @@ class ValidationResult:
     a completed observation, not an absence."""
 
     id: str = field(default_factory=_uuid)
+    idempotency_key: str = ""
+    intake_hash: str = ""
+    record_hash: str = ""
+    raw_vault_id: str = ""
+    provenance_status: str = "legacy_unverified"
     schema_version: str = "1.1"
     opportunity_packet_id: str = ""
     venture_assessment_id: str = ""
