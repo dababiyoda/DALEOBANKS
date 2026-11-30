@@ -1,0 +1,122 @@
+{
+  "experiment_ref": "DB-ES-PROBE-20261129",
+  "name": "Localized Financial Independence Education Probe",
+  "prepared_at": "2026-11-29T23:58:04+00:00",
+  "status": "PREPARED_WITH_BLOCKING_PREREQUISITES",
+  "lineage": {
+    "historical_experiment": "docs/EXPERIMENT_001.md",
+    "replaces_execution_proposal_only": true,
+    "historical_document_unchanged": true,
+    "source": "Alfonso’s DALEOBANKS Complete Execution Mandate, received 2026-11-29"
+  },
+  "research_hypothesis": "A culturally and linguistically localized Spanish-language explanation of financial independence as protection from dependency will generate more substantive learning signals than generic motivational finance content.",
+  "testable_hypothesis": "One plain-Spanish educational post about emergency reserves can elicit substantive voluntary public learning signals or a testable objection within 72 hours on the designated authentic account.",
+  "comparison_limit": "This first single-arm probe cannot test the comparative word more. It creates a feasibility baseline; localization superiority is untested.",
+  "audience": "Adults who voluntarily encounter the existing authentic brand account and read Spanish; no inferred nationality, immigration status, ethnicity, income, vulnerability or financial need is used for targeting.",
+  "account": {
+    "proposed_handle": "@DaLeoBanks",
+    "platform": "x",
+    "identity_type": "brand_account",
+    "account_id": null,
+    "account_lane_id": null,
+    "ownership_verified": false,
+    "existing_profile_verified": false,
+    "evidence": "persona.json supplies the handle; docs/EXPERIMENT_001.md says account designation remains prerequisite. Public search did not establish ownership or a numerical account ID. Lack of search results is not proof that an account does not exist."
+  },
+  "exact_content": "La libertad financiera también es poder decir no. Un fondo para imprevistos puede evitar que una urgencia se vuelva deuda. Con ingresos ajustados, cuesta. Sin datos personales: ¿qué dificulta crear ese colchón? Educación general; no asesoría financiera.",
+  "content_sha256": "d644e60f8f96463a9f7a2f19bd08588fcd0e4a231ada49a6e70c8e5bd8b953a5",
+  "payload_sha256": "34c9b81c0cea5bb6623a1c611b35dc4d5206043fe8781d81e72d1a98514b61ff",
+  "content_codepoint_length": 253,
+  "educational_disclosure": "Educación general; no asesoría financiera.",
+  "disclosure_lineage": "Plain Spanish rendering of the established Educational only, not financial advice disclosure; no professional identity or personalized recommendation.",
+  "localization_rationale": "Use familiar Spanish terms imprevistos and colchón, connect reserves to autonomy, acknowledge limited incomes, avoid invented cultural expertise, and invite reflection without requesting personal financial details.",
+  "cost_ceiling": {
+    "amount": 0.0,
+    "currency": "USD",
+    "pricing_reference": null,
+    "verification_status": "unknown",
+    "exact_human_cost_attestation_required": true
+  },
+  "observation_window_hours": 72,
+  "scope_limits": {
+    "accounts": 1,
+    "platforms": 1,
+    "posts": 1,
+    "threads": 0,
+    "links": 0,
+    "media_uploads": 0,
+    "paid_spend": 0,
+    "outbound_dms": 0,
+    "automated_replies": 0,
+    "follows": 0,
+    "reposts": 0,
+    "likes": 0,
+    "email": 0,
+    "new_accounts": 0,
+    "scraping": 0,
+    "recipient_export": 0,
+    "automated_followup": 0
+  },
+  "success_threshold": "At least 3 substantive public replies from distinct voluntary participants OR at least 2 voluntary requests from distinct participants for a deeper educational resource OR at least 1 substantive objection that specifies a testable unmet need, with no observed material trust harm or advice/disclosure confusion. Likes alone never qualify.",
+  "failure_threshold": "At 72 hours, complete observation with zero substantive responses is negative. Responses dominated by material misunderstanding, advice/disclosure confusion or trust harm are failure/mixed even if counts are high. Low-quality engagement alone cannot establish success. Incomplete visibility is inconclusive, not zero.",
+  "substantive_reply_rubric": [
+    "Engages the reserve-to-debt mechanism, demonstrates understanding, raises a specific constraint, or asks a meaningful educational question.",
+    "Emoji, generic praise, unrelated promotions, bot-like repetition and raw like/repost counts do not qualify.",
+    "Count each participant once for the reply threshold; document all qualifying and disqualifying observations and disagreements.",
+    "Do not infer protected traits or financial circumstances from language or profiles.",
+    "Exclude Alfonso, institution-controlled accounts, arranged support and generated replies from audience success counts; retain their context without calling it independent external validation."
+  ],
+  "confounders": [
+    "Unknown account reach and audience fit",
+    "Single post and no comparison group",
+    "Platform ranking and posting time",
+    "Self-selection and public-response reluctance",
+    "Existing audience trust",
+    "Observation visibility or outages",
+    "No measured baseline for generic content"
+  ],
+  "strongest_objection": "A single post on an account with unverified reach cannot show that localization caused learning or outperformed generic content. A discussion of saving can sound dismissive when income does not cover essentials; preserve that objection as learning, not audience failure.",
+  "risk_review": {
+    "financial": "General education only: no securities, asset choice, return promise, personal financial recommendation, sale or collection of financial details.",
+    "identity": "Existing authentic brand designation and numerical account ID are missing. Do not create an account or treat the handle as proof of ownership.",
+    "privacy": "Public invitation says Sin datos personales. Do not copy sensitive volunteered details into a public repository, export recipients, or initiate DMs.",
+    "reputational": "Acknowledge constrained income; monitor misinterpretation and trust harm. No claim of lived experience, qualifications, independence of supportive accounts or proven outcomes.",
+    "legal_regulatory": "This bounded draft has no product offer, paid endorsement or individualized recommendation. Disclosure is not a legal safe harbor. Any later regulated product, paid promotion or personal recommendation requires a new review and authorization.",
+    "operational": "One-use authority, no hidden followup. Exact identity/window, live readiness and a human-approved zero incremental cost attestation tied to action/platform/account/currency/window and a pricing reference are missing. Unknown pricing is not free; transport must remain blocked.",
+    "causal": "No comparative or causal claim can be promoted from this single-arm design."
+  },
+  "evidence_capture": {
+    "start": "Verified execution receipt with post ID, actual UTC publication time, exact account/platform and payload hash. An unknown external outcome must be reconciled; never publish again blindly.",
+    "schedule": "Passive observation at about 24 hours and 72 hours; exact end is receipt publication time +72h. No scheduled outbound interactions.",
+    "records": "Public post/reply references, observed UTC times, count snapshots, content hashes where captured, rubric coding and observation limitations. Preserve objections, zero response, contradictions, deletions and unavailable analytics.",
+    "storage": "Use the authorized private raw vault/ledger for actual evidence; this public repository contains templates only. No recipient export or audience contact list.",
+    "visibility": "If the post was published but observation is unavailable or the window incomplete, record inconclusive with the unavailable interval. Zero requires observed complete coverage at window close."
+  },
+  "classification_rules": {
+    "negative": "Complete 72h observation with zero substantive response.",
+    "success": "Preregistered substantive learning threshold met, without material harm/confusion; this is probe success, not business viability or proof of comparative efficacy.",
+    "mixed": "Useful learning and material misunderstanding/objection/trust cost coexist; retain both.",
+    "failure": "Material misunderstanding, disclosure confusion or trust harm outweighs useful signals; or observed low-quality engagement only.",
+    "inconclusive": "No verified publication, incomplete observation, uncertainty about delivery, early stop or inadequate visibility; preserve why."
+  },
+  "promotion_rules": [
+    "Do not submit this plan as a ValidationResult. After an actual authorized attempt, preserve its true observed window and receipts; early stop or unknown delivery stays inconclusive or operational failure with missing stages explicit, never a fabricated completed 72-hour result.",
+    "Assign evidence tier from the observed event: observation for zero response or view snapshots, engagement for meaningful public behavior, conversation only for substantive verifiable exchange; no payment/commitment without appropriate proof.",
+    "No model confidence, critic consensus, mock score or generated text is audience evidence.",
+    "After recording a receipt-backed ValidationResult, institutional learning may update POST_PROPOSAL from metadata.learning_arm. No result triggers another external action.",
+    "External evidence admission requires a fresh authenticated human review and exact intake-hash-bound attestation. Only after actual capture and review may mode=observed, evidence_origin=external, external=true and evidence_verified=true be asserted. This template sets no verified flags. The admin intake records the attestation receipt; hand-written receipt IDs are not authority. Negative observations require the same provenance review as positive ones."
+  ],
+  "rollback": {
+    "stop_conditions": [
+      "Alfonso says stop",
+      "Crisis/safety pause",
+      "Platform policy notice",
+      "Harassment or identity confusion",
+      "Material advice/disclosure confusion or trust harm"
+    ],
+    "actions": "Disarm or pause future activity, preserve the publication and observation receipts, and ask Alfonso to review. The one post grant does not authorize deletion, edits, replies or explanations. Removal needs separate exact human authorization or direct operator action.",
+    "limitation": "Deletion cannot guarantee removal of screenshots or third-party copies; no claim of full reversibility."
+  },
+  "next_decision": "Record the outcome first. Prepare a separate retain/modify/defer/kill recommendation from evidence. Even success creates no standing permission for another post, resource, reply, DM or experiment.",
+  "underwriting_assessment_sha256": "1e552ed9002eb1afe411029215ce5dbc3f08ff44481f5ef3d62d59569251716b"
+}
