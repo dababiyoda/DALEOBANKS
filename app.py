@@ -335,7 +335,7 @@ async def get_dashboard(_: RequestContext = Depends(get_request_context)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/crisis")
-async def set_crisis(request: CrisisRequest):
+async def set_crisis(request: CrisisRequest, _: RequestContext = Depends(require_role("admin"))):
     """Toggle crisis mode manually from the dashboard."""
     if request.active:
         runner.crisis_service.activate(reason=request.reason or "manual_toggle")
@@ -356,6 +356,10 @@ async def issue_admin_token(request: TokenRequest):
     on every request.
     """
     import jwt as pyjwt
+
+    from services.security import secure_admin_config
+    if not secure_admin_config(config):
+        raise HTTPException(status_code=503, detail="Operator authentication is not securely configured")
 
     if not secrets.compare_digest(request.admin_token, config.ADMIN_TOKEN):
         logger.warning("Admin token exchange failed: invalid token")
@@ -384,22 +388,38 @@ async def _arming_preflight() -> Dict[str, Any]:
 
     Disarming is always unconditional; only the arm direction is gated.
     """
-    chain_ok, bad_seq = get_ledger().verify_chain()
-    breaker_clear = not runner.heartbeat.breaker_tripped
-    credentials_ok = await x_client.verify_credentials()
-
-    checks = {
-        "ledger_chain": chain_ok,
-        "breaker_clear": breaker_clear,
-        "x_credentials": credentials_ok,
-    }
-    if not chain_ok:
-        checks["ledger_chain_broken_at"] = bad_seq
-    return {"passed": all(v for k, v in checks.items() if isinstance(v, bool)), "checks": checks}
+    checks = {}
+    try:
+        checks["x_credentials"] = await x_client.verify_credentials()
+    except Exception:
+        logger.exception("Arming credentials state unavailable")
+        checks["x_credentials"] = None
+    try:
+        if os.path.getsize(get_ledger().path) == 0:
+            raise OSError("ledger has no durable history")
+        chain_ok, bad_seq = get_ledger().verify_chain()
+        checks["ledger_chain"] = chain_ok
+        if chain_ok is False:
+            checks["ledger_chain_broken_at"] = bad_seq
+    except Exception:
+        logger.exception("Arming ledger state unavailable")
+        checks["ledger_chain"] = None
+    for name, read in {
+        "breaker_clear": lambda: runner.heartbeat.breaker_tripped is False,
+        "crisis_clear": lambda: runner.crisis_service.is_paused() is False,
+        "constitution_clear": lambda: get_ledger().replay("constitutional_violation") == [],
+    }.items():
+        try:
+            checks[name] = read()
+        except Exception:
+            logger.exception("Arming safety state unavailable: %s", name)
+            checks[name] = None
+    mandatory = ("ledger_chain", "breaker_clear", "x_credentials", "crisis_clear", "constitution_clear")
+    return {"passed": all(checks.get(name) is True for name in mandatory), "checks": checks}
 
 
 @app.post("/api/toggle")
-async def toggle_live_mode(request: ToggleRequest):
+async def toggle_live_mode(request: ToggleRequest, context: RequestContext = Depends(require_role("admin"))):
     """Toggle LIVE mode. Arming requires a preflight; disarming never does."""
     try:
         if request.live:
@@ -414,8 +434,11 @@ async def toggle_live_mode(request: ToggleRequest):
                         "checks": preflight["checks"],
                     },
                 )
-            get_kill_switch().set_armed(True, reason="manual_arm")
-            get_ledger().record("armed", {"checks": preflight["checks"]})
+            if not isinstance(context, RequestContext) or "admin" not in context.roles:
+                raise HTTPException(status_code=403, detail="Authenticated human arming required")
+            get_kill_switch().set_armed(True, reason="manual_arm", operator_identity=context.subject)
+            get_ledger().record("armed", {"checks": preflight["checks"], "operator": context.subject,
+                                          "trace_id": context.request_id})
         else:
             get_kill_switch().set_armed(False, reason="manual_disarm")
 
@@ -428,10 +451,15 @@ async def toggle_live_mode(request: ToggleRequest):
         logger.info(f"LIVE mode {'activated' if config.LIVE else 'paused'}")
         return {"live": config.LIVE}
     except HTTPException:
+        if request.live:
+            update_config(LIVE=False)
         raise
     except Exception as e:
-        logger.error(f"Toggle error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # A receipt, state update or dashboard failure cannot leave a partly
+        # completed arming ceremony active. Fresh human authorization is needed.
+        update_config(LIVE=False)
+        logger.exception("Toggle failed; system disarmed")
+        raise HTTPException(status_code=500, detail="Arming ceremony failed; system disarmed") from e
 
 
 @app.post("/api/breaker/reset")
@@ -444,7 +472,7 @@ async def reset_heartbeat_breaker(_: RequestContext = Depends(require_role("admi
     }
 
 @app.post("/api/mode")
-async def set_goal_mode(request: ModeRequest):
+async def set_goal_mode(request: ModeRequest, _: RequestContext = Depends(require_role("admin"))):
     """Set goal mode (FAME/MONETIZE)"""
     try:
         if request.mode not in ["FAME", "MONETIZE"]:
@@ -465,7 +493,7 @@ async def set_goal_mode(request: ModeRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/propose")
-async def trigger_proposal():
+async def trigger_proposal(_: RequestContext = Depends(require_role("admin"))):
     """Trigger immediate proposal generation"""
     try:
         if not config.LIVE:
@@ -489,7 +517,7 @@ async def trigger_proposal():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/note")
-async def add_note(request: NoteRequest):
+async def add_note(request: NoteRequest, _: RequestContext = Depends(require_role("admin"))):
     """Add improvement note"""
     try:
         with get_db_session() as session:
@@ -512,7 +540,7 @@ async def add_note(request: NoteRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/redirect")
-async def create_redirect(request: RedirectRequest):
+async def create_redirect(request: RedirectRequest, _: RequestContext = Depends(require_role("admin"))):
     """Create tracked redirect link"""
     try:
         with get_db_session() as session:
@@ -730,12 +758,12 @@ async def decide_goal_proposal(
 
 
 @app.get("/api/operator/requests")
-async def list_operator_requests(status_filter: str = "pending", _: RequestContext = Depends(get_request_context)):
+async def list_operator_requests(status_filter: str = "pending", _: RequestContext = Depends(require_role("admin"))):
     """The operator's approval inbox: ranked (P1 first, then oldest),
     capped so founder attention is a protected resource, expiring so
     silence never becomes consent. Overflow is batched, never approved."""
     try:
-        max_active = int(os.getenv("MAX_ACTIVE_APPROVALS", "10"))
+        max_active = max(1, min(100, int(os.getenv("MAX_ACTIVE_APPROVALS", "10"))))
         with get_db_session() as session:
             get_operator_line().sweep_expired(session)
             requests = (
@@ -756,7 +784,8 @@ async def list_operator_requests(status_filter: str = "pending", _: RequestConte
             latencies = sorted(
                 (r.decided_at - r.created_at).total_seconds() for r in decided
             )
-            median_latency = latencies[len(latencies) // 2] if latencies else None
+            import statistics
+            median_latency = statistics.median(latencies) if latencies else None
 
             return {
                 "count": len(active),
@@ -788,13 +817,14 @@ async def list_operator_requests(status_filter: str = "pending", _: RequestConte
 @app.post("/api/operator/command")
 async def operator_command(
     request: OperatorCommandRequest,
-    _: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_role("admin")),
 ):
     """Run an operator command (YES/NO/EDIT/WHY/HOLD/FREEZE/NEWS/INTERVIEW/
     OPINION) from the dashboard."""
     try:
         with get_db_session() as session:
-            result = get_operator_line().handle_command(session, request.command, via="dashboard")
+            result = get_operator_line().handle_command(session, request.command, via="dashboard",
+                                                       operator_identity=context.subject)
         return result
     except Exception as e:
         logger.error(f"Operator command error: {e}")
@@ -809,7 +839,10 @@ async def operator_sms_webhook(request: Request):
     from urllib.parse import parse_qs
 
     raw = (await request.body()).decode("utf-8", errors="replace")
-    params = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+    parsed = parse_qs(raw, keep_blank_values=True)
+    if len(raw) > 65536 or any(len(values) != 1 for values in parsed.values()):
+        raise HTTPException(status_code=422, detail="Ambiguous or oversized operator message")
+    params = {k: v[0] for k, v in parsed.items()}
 
     url = os.getenv("TWILIO_WEBHOOK_URL") or str(request.url)
     signature = request.headers.get("X-Twilio-Signature", "")
@@ -824,13 +857,23 @@ async def operator_sms_webhook(request: Request):
         get_ledger().record("operator_sms_rejected", {"reason": "unknown_sender"})
         raise HTTPException(status_code=403, detail="Unknown sender")
 
+    from services.operator_message_state import claim_signed_message
+    try:
+        claim_signed_message(get_ledger(), params)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Operator message replay state unavailable")
+        raise HTTPException(status_code=503, detail="Operator message state unavailable") from exc
+
     with get_db_session() as session:
-        result = get_operator_line().handle_command(session, params.get("Body", ""), via="sms")
+        get_operator_line().handle_command(session, params.get("Body", ""), via="sms",
+                                          operator_identity="admin")
 
     from fastapi.responses import Response as PlainResponse
-    from xml.sax.saxutils import escape
 
-    twiml = f"<?xml version='1.0' encoding='UTF-8'?><Response><Message>{escape(result['reply'])}</Message></Response>"
+    # A webhook acknowledgment is not permission to send an outbound SMS.
+    twiml = "<?xml version='1.0' encoding='UTF-8'?><Response/>"
     return PlainResponse(content=twiml, media_type="application/xml")
 
 
@@ -1139,7 +1182,7 @@ class WorkCheckRequest(BaseModel):
 
 @app.post("/api/policy/work-check")
 async def check_work_policy(
-    request: WorkCheckRequest, _: RequestContext = Depends(get_request_context)
+    request: WorkCheckRequest, _: RequestContext = Depends(require_role("admin"))
 ):
     """The anti-cathedral rule, executable: may this work proceed given the
     state of the external-evidence window? Decisions are ledgered."""
@@ -1173,6 +1216,12 @@ class CapabilityGrantRequest(BaseModel):
     evidence_refs: List[str] = []
     rollback_note: str = ""
     trace_id: str = ""
+    platform: str = ""
+    resource_type: str = ""
+    account_id: str = ""
+    target: str = ""
+    payload_sha256: str = ""
+    currency: str = ""
 
 class GrantRevokeRequest(BaseModel):
     reason: str = ""
@@ -1185,6 +1234,10 @@ def _grant_to_dict(g: CapabilityGrant) -> Dict[str, Any]:
         "approver_identity": g.approver_identity,
         "action_type": g.action_type, "exact_action": g.exact_action,
         "resource": g.resource, "account_lane_id": g.account_lane_id,
+        "resource_type": g.resource_type, "platform": g.platform,
+        "account_id": g.account_id, "target": g.target,
+        "payload_sha256": g.payload_sha256, "scope_digest": g.scope_digest,
+        "status": g.status, "not_before": g.not_before.isoformat() if g.not_before else None,
         "named_targets": g.named_targets, "max_cost": g.max_cost,
         "currency": g.currency, "maximum_uses": g.maximum_uses,
         "uses_consumed": g.uses_consumed,
@@ -1201,7 +1254,7 @@ def _grant_to_dict(g: CapabilityGrant) -> Dict[str, Any]:
 @app.post("/api/capability-grants")
 async def create_capability_grant(
     request: CapabilityGrantRequest,
-    _: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_role("admin")),
 ):
     """Mint a single-purpose, expiring capability from an APPROVED request.
     Grants never widen standing autonomy: exact action, exact resource,
@@ -1216,6 +1269,7 @@ async def create_capability_grant(
                 request.action_type,
                 request.exact_action,
                 request.resource,
+                approver_identity=context.subject,
                 # A publish grant for a draft pins that draft's exact text.
                 metadata=grant_metadata_for(session, request.action_type, request.resource),
                 account_lane_id=request.account_lane_id,
@@ -1226,6 +1280,9 @@ async def create_capability_grant(
                 evidence_refs=request.evidence_refs,
                 rollback_note=request.rollback_note,
                 trace_id=request.trace_id,
+                platform=request.platform, resource_type=request.resource_type,
+                account_id=request.account_id, target=request.target,
+                payload_sha256=request.payload_sha256, currency=request.currency,
             )
         return {"success": True, "grant": _grant_to_dict(grant)}
     except CapabilityError as e:

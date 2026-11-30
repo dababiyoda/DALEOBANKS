@@ -17,6 +17,8 @@ from tests.grant_helpers import grant_metadata, mint_publish_grant
 
 class RecordingClient(BaseSocialClient):
     platform = "testnet"
+    supports_live = True
+    account_id = "test-account"
 
     def __init__(self):
         super().__init__(enabled=True, live=True)

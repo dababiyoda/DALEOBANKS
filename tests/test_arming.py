@@ -12,6 +12,9 @@ from services.ledger import (
     set_shared_instances,
     reset_shared_instances,
 )
+from services.security import RequestContext
+
+HUMAN = RequestContext(request_id="synthetic-arm", subject="admin", roles=["admin"], client_ip="127.0.0.1")
 
 
 @pytest.fixture
@@ -21,6 +24,7 @@ def arming_env(tmp_path, monkeypatch):
     import runner
 
     ledger = DecisionLedger(path=str(tmp_path / "ledger.jsonl"))
+    ledger.record("synthetic_boot", {})
     set_shared_instances(ledger=ledger, kill_switch=KillSwitch(ledger=ledger))
 
     monkeypatch.setattr(app_module.x_client, "verify_credentials", AsyncMock(return_value=True))
@@ -37,7 +41,7 @@ def arming_env(tmp_path, monkeypatch):
 async def test_arm_passes_preflight_and_is_ledgered(arming_env):
     app_module, _, ledger = arming_env
 
-    response = await app_module.toggle_live_mode(app_module.ToggleRequest(live=True))
+    response = await app_module.toggle_live_mode(app_module.ToggleRequest(live=True), HUMAN)
 
     assert response["live"] is True
     assert get_config().LIVE is True
@@ -47,6 +51,8 @@ async def test_arm_passes_preflight_and_is_ledgered(arming_env):
         "ledger_chain": True,
         "breaker_clear": True,
         "x_credentials": True,
+        "crisis_clear": True,
+        "constitution_clear": True,
     }
 
 
@@ -55,7 +61,7 @@ async def test_arm_refused_without_credentials(arming_env):
     app_module.x_client.verify_credentials = AsyncMock(return_value=False)
 
     with pytest.raises(HTTPException) as exc_info:
-        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True))
+        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True), HUMAN)
 
     assert exc_info.value.status_code == 409
     assert get_config().LIVE is False
@@ -69,7 +75,7 @@ async def test_arm_refused_when_breaker_tripped(arming_env):
     runner_module.heartbeat._breaker_tripped = True
 
     with pytest.raises(HTTPException) as exc_info:
-        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True))
+        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True), HUMAN)
 
     assert exc_info.value.status_code == 409
     assert get_config().LIVE is False
@@ -98,3 +104,49 @@ async def test_breaker_reset_endpoint_does_not_rearm(arming_env):
 
     assert result["breaker_tripped"] is False
     assert result["live"] is False
+
+
+@pytest.mark.parametrize("state", [None, "true", 1, [], {}])
+async def test_nonboolean_credentials_fail_closed(arming_env, state):
+    app_module, _, _ = arming_env
+    app_module.x_client.verify_credentials = AsyncMock(return_value=state)
+    assert (await app_module._arming_preflight())["passed"] is False
+    assert get_config().LIVE is False
+
+
+async def test_unverifiable_ledger_never_passes_arming(arming_env, monkeypatch):
+    app_module, _, ledger = arming_env
+    monkeypatch.setattr(ledger, "verify_chain", lambda: (None, None))
+    assert (await app_module._arming_preflight())["passed"] is False
+
+
+@pytest.mark.parametrize("failed_event", ["human_arm_authorized", "kill_switch", "armed"])
+async def test_any_arming_receipt_failure_leaves_disarmed(arming_env, monkeypatch, failed_event):
+    app_module, _, ledger = arming_env
+    record = ledger.record
+    def fail(event, payload=None):
+        if event == failed_event:
+            raise OSError("synthetic receipt failure")
+        return record(event, payload)
+    monkeypatch.setattr(ledger, "record", fail)
+    with pytest.raises(HTTPException) as err:
+        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True), HUMAN)
+    assert err.value.status_code == 500
+    assert get_config().LIVE is False
+
+
+async def test_broadcast_failure_leaves_disarmed(arming_env, monkeypatch):
+    app_module, _, _ = arming_env
+    monkeypatch.setattr(app_module, "broadcast_update", AsyncMock(side_effect=OSError("offline")))
+    with pytest.raises(HTTPException):
+        await app_module.toggle_live_mode(app_module.ToggleRequest(live=True), HUMAN)
+    assert get_config().LIVE is False
+
+
+async def test_http_only_admin_can_arm(arming_env):
+    import httpx
+    app_module, _, _ = arming_env
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_module.app), base_url="http://test") as client:
+        response = await client.post("/api/toggle", json={"live": True})
+    assert response.status_code == 403
+    assert get_config().LIVE is False

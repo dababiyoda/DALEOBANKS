@@ -1,5 +1,6 @@
 """Read-only operational judgment. Liveness never implies authority."""
 
+import os
 from datetime import datetime, UTC
 from typing import Any, Dict
 
@@ -42,10 +43,15 @@ def read_runtime_safety(*, crisis: Any, clients: Dict[str, Any], heartbeat: Any)
         logger.exception("runtime safety: crisis state unreadable")
     try:
         ledger = get_ledger()
+        if os.path.getsize(ledger.path) == 0:
+            raise OSError("ledger has no durable history")
         ledger_ok, broken_at = ledger.verify_chain()
         if type(ledger_ok) is not bool:
             raise ValueError("ledger integrity is not a boolean")
-        constitutional_violation = bool(ledger.replay("constitutional_violation"))
+        violations = ledger.replay("constitutional_violation")
+        if not isinstance(violations, list):
+            raise ValueError("constitutional state is not readable")
+        constitutional_violation = bool(violations)
     except Exception:
         ledger_ok, broken_at, constitutional_violation = None, None, None
         errors.append("ledger_state_unavailable")

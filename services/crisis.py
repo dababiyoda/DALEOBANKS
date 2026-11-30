@@ -105,6 +105,8 @@ class CrisisService:
         self._active = True
         self._reason = reason
         self._receipts_validated = False
+        from services.ledger import get_kill_switch
+        get_kill_switch().set_armed(False, reason="crisis:" + reason)
 
     def resolve(self, *, reason: str = "monitor_clear") -> None:
         """Exit crisis mode and log a calming statement."""
