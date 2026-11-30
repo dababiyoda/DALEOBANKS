@@ -6,6 +6,10 @@ from db.session import init_db, get_db_session
 from db.models import Tweet
 
 
+def setup_function():
+    init_db()
+
+
 class StubPersonaStore:
     def get_current_persona(self):
         return {"content_mix": {}}
@@ -43,7 +47,10 @@ async def test_selector_decide_and_record_outcome():
     selector = Selector(StubPersonaStore())
     action = await selector.decide_next_action()
     assert "type" in action
-    selector.record_outcome({"j_score": 0.7}, arm=action["type"])
+    from evidence_helpers import attested_result
+    with get_db_session() as session:
+        result = attested_result(session, tier="payment", quality=1.0, metadata={"learning_arm": action["type"]})
+    selector.record_outcome({"qualified_reward": 0.7, "validation_result_id": result.id}, arm=action["type"])
     state = selector.bandit.state()
     assert action["type"] in state
     assert state[action["type"]].pulls >= 1
@@ -74,8 +81,14 @@ async def test_bandit_rewards_shift_follow_up(mock_betavariate, mock_sample):
     selector.last_actions.clear()
 
     # Provide negative feedback for proposals and positive for replies
-    selector.record_outcome({"j_score": 0.0}, arm="POST_PROPOSAL")
-    selector.record_outcome({"j_score": 1.0}, arm="REPLY_MENTIONS")
+    from evidence_helpers import attested_result
+    with get_db_session() as session:
+        negative = attested_result(session, tier="payment", quality=1.0, classification="negative",
+                                   metadata={"learning_arm": "POST_PROPOSAL"})
+        positive = attested_result(session, tier="payment", quality=1.0,
+                                   metadata={"learning_arm": "REPLY_MENTIONS"})
+    selector.record_outcome({"qualified_reward": 0.0, "validation_result_id": negative.id}, arm="POST_PROPOSAL")
+    selector.record_outcome({"qualified_reward": 1.0, "validation_result_id": positive.id}, arm="REPLY_MENTIONS")
 
     second_action = await selector.decide_next_action()
     assert second_action["type"] == "REPLY_MENTIONS"

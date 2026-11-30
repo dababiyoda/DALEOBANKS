@@ -82,6 +82,8 @@ def test_planner_files_proposals_instead_of_rewriting_goals(tmp_path):
         active = planner.get_active_okr(session)
         assert active == planner.default_okr
 
+        from evidence_helpers import attested_result
+        attested_result(session, ledger=ledger)
         proposed = dict(planner.default_okr)
         proposed["key_results"] = list(proposed["key_results"])
         proposed["key_results"][0] = "Generate 8 high-quality proposal posts"
