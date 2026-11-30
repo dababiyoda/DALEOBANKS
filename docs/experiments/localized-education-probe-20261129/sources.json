@@ -1,0 +1,32 @@
+{
+  "reviewed_at": "2026-11-29T23:58:04+00:00",
+  "sources": [
+    {
+      "id": "CFPB-EMERGENCY-GUIDE",
+      "publisher": "Consumer Financial Protection Bureau",
+      "title": "An essential guide to building an emergency fund",
+      "url": "https://www.consumerfinance.gov/an-essential-guide-to-building-an-emergency-fund/",
+      "language": "en",
+      "supports": "Savings reserved for unexpected expenses can reduce reliance on borrowing. The amount and ability to save depend on circumstances.",
+      "used_for": "General educational premise and the acknowledgement of constrained income.",
+      "does_not_establish": "Account ownership, audience demand, comparative localization benefit, guaranteed independence, or personalized advice."
+    },
+    {
+      "id": "CFPB-SU-DINERO-SUS-METAS",
+      "publisher": "Consumer Financial Protection Bureau",
+      "title": "Su dinero, sus metas: un conjunto de herramientas de empoderamiento financiero",
+      "url": "https://files.consumerfinance.gov/f/documents/cfpb_ymyg_a-financial-empowerment-toolkit_es.pdf",
+      "section": "Módulo 2, Ahorros de emergencia; printed page 88",
+      "language": "es",
+      "supports": "Funds reserved for emergencies can help cover unexpected expenses without borrowing and related financing costs.",
+      "used_for": "Spanish-language conceptual grounding; post wording is original, not a quoted passage.",
+      "currency_limit": "Historical educational toolkit. No dated dollar target, product, benefit eligibility rule or regulatory interpretation is imported."
+    }
+  ],
+  "evidence_limit": "These sources support an educational mechanism only. They are not observations from the proposed account or proof that this experiment will work.",
+  "public_profile_search": {
+    "query": "DaLeoBanks X account and site:x.com/DaLeoBanks",
+    "result": "No profile ownership or numeric X account ID established from the returned results.",
+    "interpretation": "Unverified, not proof that no account exists. No signed-in session, credential or live account was inspected."
+  }
+}
