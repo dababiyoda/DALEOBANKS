@@ -9,6 +9,7 @@ from db.models import ValidationResult
 from db.session import get_db_session, init_db
 from services.idea_refinery import IdeaRefinery
 from services.ledger import DecisionLedger, set_shared_instances, reset_shared_instances
+from tests.evidence_helpers import external_provenance, operator_context
 
 FIRE_THOUGHT = (
     "Financial independence is not selfish. It is protection from systems "
@@ -30,6 +31,7 @@ def _request(packet_id, **overrides):
 
     fields = {
         "opportunity_packet_id": packet_id,
+        "attest_external_evidence": True,
         "validation_type": "content_probe",
         "observation_window_start": "2026-01-01T00:00:00+00:00",
         "observation_window_end": "2026-01-04T00:00:00+00:00",
@@ -44,6 +46,7 @@ def _request(packet_id, **overrides):
         "result_classification": "success",
         "causal_note": "Replies referenced the thread's specific mechanism",
         "next_decision": "Draft the waitlist landing page for approval",
+        "metadata": external_provenance(),
     }
     fields.update(overrides)
     return app_module.ValidationResultRequest(**fields)
@@ -51,7 +54,7 @@ def _request(packet_id, **overrides):
 
 async def _record(request):
     import app as app_module
-    return await app_module.record_validation_result(request)
+    return await app_module.record_validation_result(request, context=operator_context())
 
 
 async def test_result_is_recorded_and_ledgered(tmp_path):

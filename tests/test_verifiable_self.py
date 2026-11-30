@@ -80,9 +80,11 @@ async def test_reflection_lessons_are_chained(tmp_path):
 
         lesson = await service.generate_reflection_async(session=MagicMock())
 
-    chained = ledger.replay("reflection_lesson")
+    chained = ledger.replay("reflection_hypothesis")
     assert len(chained) == 1
-    assert chained[0]["payload"]["lesson"] == lesson
+    import hashlib
+    assert chained[0]["payload"]["text_sha256"] == hashlib.sha256(lesson.encode()).hexdigest()
+    assert chained[0]["payload"]["evidence_status"] == "unverified_hypothesis"
     assert chained[0]["payload"]["source"] == "llm"
 
     ok, bad = ledger.verify_chain()

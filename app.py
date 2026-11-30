@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, StrictBool
 
 from config import get_config, update_config
 from db.session import init_db, get_db_session
@@ -28,6 +28,7 @@ from db.models import *
 from services.persona_store import PersonaStore
 from services.admin_rate import AdminRateLimiter
 from services.analytics import AnalyticsService
+from services.system_status import build_system_status
 from services.kpi import KPIService
 from services.logging_utils import get_logger
 from services.multiplexer import SocialMultiplexer
@@ -155,6 +156,7 @@ class LaneRequest(BaseModel):
     forbidden_topics: List[str] = []
 
 class ValidationResultRequest(BaseModel):
+    attest_external_evidence: StrictBool = False
     idempotency_key: str = ""
     opportunity_packet_id: str
     venture_assessment_id: str = ""
@@ -302,17 +304,14 @@ async def get_dashboard(_: RequestContext = Depends(get_request_context)):
             )
             
             # Get system status
-            status = {
-                "api_health": "healthy" if x_client and x_client.is_healthy() else "degraded",
-                "rate_limits": "good",
-                "ethics_guard": "active",
-                "memory_usage": "67.2 MB",
-                "uptime": runner.get_uptime() if hasattr(runner, 'get_uptime') else "Unknown",
-                "live_mode": config.LIVE,
-                "crisis_state": "PAUSED" if runner.crisis_service.is_paused() else "NORMAL",
-                "crisis_reason": runner.crisis_service.reason,
-            }
-            
+            status = build_system_status(
+                x_client=x_client,
+                config=config,
+                crisis_service=runner.crisis_service,
+                uptime=getattr(runner, "get_uptime", None),
+                scheduler_status=getattr(runner, "get_scheduler_status", None),
+            )
+
             # Get persona preview
             persona_preview = persona_store.get_current_persona()
             
@@ -1330,25 +1329,40 @@ async def revoke_capability_grant(
 @app.post("/api/validation-results")
 async def record_validation_result(
     request: ValidationResultRequest,
-    context: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_any_role(["admin", "evidence_service"])),
 ):
     """Record what the world said. The terminal object of the loop: only
     externally observed outcomes become institutional truth, and they are
     ledgered before anything treats them as such. Negative results are
     first-class — zero response is a completed observation."""
-    from services.validation_results import ResultIntakeError, record_result
+    from services.validation_results import ResultIntakeError, attest_result_intake, record_result, qualifies_as_external
 
     try:
+        if (not isinstance(context, RequestContext)
+                or not any(role in context.roles for role in ("admin", "evidence_service"))):
+            raise ResultIntakeError("Authenticated evidence intake access required", 403)
+        data = request.model_dump(exclude={"attest_external_evidence"})
+        receipt = (attest_result_intake(data, context=context, ledger=get_ledger())
+                   if request.attest_external_evidence else "")
         with get_db_session() as session:
             result, duplicate = record_result(
-                session, request.model_dump(),
-                operator=getattr(context, "subject", "") or "admin",
-                ledger=get_ledger(),
+                session, data, operator=context.subject, ledger=get_ledger(),
+                operator_attestation_receipt=receipt,
             )
     except ResultIntakeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    # Learning is an internal read-model update, never a follow-up action.
+    # The selector rechecks the canonical result, receipt, health and exact arm.
+    arm = (result.metadata or {}).get("learning_arm")
+    if not duplicate and isinstance(arm, str):
+        reward = {"success": 1.0, "mixed": 0.5}.get(result.result_classification, 0.0)
+        runner.selector.record_outcome(
+            {"validation_result_id": result.id, "goal_j_without_fame": reward}, arm=arm,
+        )
     return {"success": True, "id": result.id, "duplicate": duplicate,
-            "result_classification": result.result_classification}
+            "result_classification": result.result_classification,
+            "provenance_status": result.provenance_status,
+            "qualifies_external": qualifies_as_external(result, get_ledger())}
 
 
 def _validation_result_to_dict(r: ValidationResult) -> Dict[str, Any]:

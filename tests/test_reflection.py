@@ -33,7 +33,8 @@ class TestReflectionService:
 
         note = service.generate_reflection(mock_session)
 
-        mocks["memory"].add_improvement_note.assert_called_once_with(mock_session, note)
+        mocks["memory"].add_improvement_note.assert_not_called()
+        mock_session.add.assert_called_once()
         assert "Reviewed 1 actions" in note
 
     def test_generate_reflection_no_activity(self):
@@ -47,7 +48,8 @@ class TestReflectionService:
 
         note = service.generate_reflection(mock_session)
 
-        mocks["memory"].add_improvement_note.assert_called_once_with(mock_session, note)
+        mocks["memory"].add_improvement_note.assert_not_called()
+        mock_session.add.assert_called_once()
         assert "No recent activity" in note
 
     def test_get_recent_lessons(self):
@@ -77,7 +79,8 @@ class TestReflectionService:
         note = await service.generate_reflection_async(mock_session)
 
         service.llm.chat.assert_not_called()
-        mocks["memory"].add_improvement_note.assert_called_once_with(mock_session, note)
+        mocks["memory"].add_improvement_note.assert_not_called()
+        mock_session.add.assert_called_once()
         assert "No recent activity" in note
 
     @pytest.mark.asyncio
@@ -107,7 +110,8 @@ class TestReflectionService:
 
         service.llm.chat.assert_awaited_once()
         assert "Post proposals at intensity 3" in note
-        mocks["memory"].add_improvement_note.assert_called_once_with(mock_session, note)
+        mocks["memory"].add_improvement_note.assert_not_called()
+        mock_session.add.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_async_reflection_falls_back_on_llm_error(self):
@@ -127,4 +131,5 @@ class TestReflectionService:
         note = await service.generate_reflection_async(mock_session)
 
         assert "Reviewed 1 actions" in note
-        mocks["memory"].add_improvement_note.assert_called_with(mock_session, note)
+        mocks["memory"].add_improvement_note.assert_not_called()
+        mock_session.add.assert_called_once()
