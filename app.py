@@ -395,7 +395,7 @@ async def _arming_preflight() -> Dict[str, Any]:
         logger.exception("Arming credentials state unavailable")
         checks["x_credentials"] = None
     try:
-        if os.path.getsize(get_ledger().path) == 0:
+        if os.path.getsize(get_ledger().path) == 0 or not get_ledger().entries():
             raise OSError("ledger has no durable history")
         chain_ok, bad_seq = get_ledger().verify_chain()
         checks["ledger_chain"] = chain_ok

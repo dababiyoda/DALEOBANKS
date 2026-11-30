@@ -242,3 +242,17 @@ async def test_missing_or_empty_ledger_is_unknown_without_mutation(tmp_path, mon
             assert path.read_text() == ""
     finally:
         reset_shared_instances()
+
+
+async def test_whitespace_is_not_a_verified_history(tmp_path, monkeypatch):
+    import app as app_module
+    from services.crisis import CrisisService
+    path = tmp_path / "blank.jsonl"
+    path.write_text(" \n")
+    set_shared_instances(ledger=DecisionLedger(str(path)))
+    monkeypatch.setattr(app_module.runner, "crisis_service", CrisisService())
+    try:
+        assert (await app_module.health_safety())["safe_to_operate"] is None
+        assert path.read_text() == " \n"
+    finally:
+        reset_shared_instances()

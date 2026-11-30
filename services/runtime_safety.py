@@ -43,7 +43,7 @@ def read_runtime_safety(*, crisis: Any, clients: Dict[str, Any], heartbeat: Any)
         logger.exception("runtime safety: crisis state unreadable")
     try:
         ledger = get_ledger()
-        if os.path.getsize(ledger.path) == 0:
+        if os.path.getsize(ledger.path) == 0 or not ledger.entries():
             raise OSError("ledger has no durable history")
         ledger_ok, broken_at = ledger.verify_chain()
         if type(ledger_ok) is not bool:
