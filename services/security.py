@@ -13,6 +13,12 @@ from services.logging_utils import get_logger
 logger = get_logger(__name__)
 
 
+def secure_admin_config(config) -> bool:
+    return (len(config.ADMIN_TOKEN or "") >= 32 and len(config.JWT_SECRET or "") >= 32
+            and config.ADMIN_TOKEN != "choose-a-long-random-string"
+            and config.JWT_SECRET != "change-me-please")
+
+
 def _parse_roles(claims: Dict[str, object]) -> List[str]:
     roles: List[str] = []
     raw_roles = claims.get("roles") or claims.get("role")
@@ -82,6 +88,9 @@ def get_request_context(request: Request) -> RequestContext:
     roles: List[str] = ["anonymous"]
 
     if auth_header and auth_header.lower().startswith("bearer "):
+        if not secure_admin_config(config):
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail="Operator authentication is not securely configured")
         token = auth_header.split(" ", 1)[1]
         try:
             claims = jwt.decode(
@@ -90,7 +99,7 @@ def get_request_context(request: Request) -> RequestContext:
                 algorithms=["HS256"],
                 audience=config.JWT_AUDIENCE,
                 issuer=config.JWT_ISSUER or None,
-                options={"verify_aud": bool(config.JWT_AUDIENCE)},
+                options={"verify_aud": bool(config.JWT_AUDIENCE), "require": ["exp", "sub"]},
             )
             subject = str(claims.get("sub", subject))
             roles = _parse_roles(claims)

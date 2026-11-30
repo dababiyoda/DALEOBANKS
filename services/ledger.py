@@ -23,6 +23,8 @@ import json
 import os
 import threading
 import time
+import fcntl
+from contextlib import contextmanager
 from collections import defaultdict, deque
 from datetime import datetime, UTC
 from typing import Any, Deque, Dict, List, Optional, Tuple
@@ -45,6 +47,18 @@ def _lock_for(path: str) -> threading.Lock:
         if path not in _PATH_LOCKS:
             _PATH_LOCKS[path] = threading.Lock()
         return _PATH_LOCKS[path]
+
+
+@contextmanager
+def _writer_lock(path: str):
+    """Serialize ledger writers across the supported Linux processes."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def default_ledger_path() -> str:
@@ -73,7 +87,7 @@ class DecisionLedger:
     def record(self, event: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Append an event to the chain and return the stored entry."""
 
-        with _lock_for(self.path):
+        with _lock_for(self.path), _writer_lock(self.path):
             prev_seq, prev_hash = self._tail()
             entry: Dict[str, Any] = {
                 "seq": prev_seq + 1,
@@ -89,6 +103,8 @@ class DecisionLedger:
                 os.makedirs(directory, exist_ok=True)
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, separators=(",", ":"), default=str) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
         return entry
 
     # ------------------------------------------------------------------ #
@@ -171,16 +187,28 @@ class KillSwitch:
 
     @property
     def armed(self) -> bool:
-        return bool(get_config().LIVE)
+        return get_config().LIVE is True
 
-    def set_armed(self, armed: bool, reason: str = "") -> None:
-        if bool(get_config().LIVE) == bool(armed):
+    def set_armed(self, armed: bool, reason: str = "", *, operator_identity: Optional[str] = None) -> None:
+        if type(armed) is not bool:
+            raise ValueError("armed must be a boolean")
+        if armed and not operator_identity:
+            raise PermissionError("Only an authenticated human operator may arm")
+        if get_config().LIVE is armed:
             return
-        update_config(LIVE=bool(armed))
-        self.ledger.record(
-            "kill_switch",
-            {"armed": bool(armed), "reason": reason or "unspecified"},
-        )
+        if armed:
+            try:
+                # All mandatory receipts precede the state transition.
+                self.ledger.record("human_arm_authorized", {"operator": operator_identity, "reason": reason})
+                self.ledger.record("kill_switch", {"armed": True, "reason": reason or "unspecified"})
+                update_config(LIVE=True)
+            except BaseException:
+                update_config(LIVE=False)
+                raise
+        else:
+            # Loss of the ledger must never prevent disarming.
+            update_config(LIVE=False)
+            self.ledger.record("kill_switch", {"armed": False, "reason": reason or "unspecified"})
         logger.warning("Kill switch %s (%s)", "ARMED" if armed else "DISARMED", reason or "unspecified")
 
 

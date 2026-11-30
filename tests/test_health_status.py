@@ -221,3 +221,38 @@ def test_authenticated_non_admin_denied_at_http_layer(monkeypatch):
     token = jwt.encode(claims, config.JWT_SECRET, algorithm="HS256")
     response = TestClient(app_module.app).get("/api/health/safety", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("empty", [False, True])
+async def test_missing_or_empty_ledger_is_unknown_without_mutation(tmp_path, monkeypatch, empty):
+    import app as app_module
+    from services.crisis import CrisisService
+    path = tmp_path / "absent.jsonl"
+    if empty:
+        path.write_text("")
+    ledger = DecisionLedger(str(path))
+    set_shared_instances(ledger=ledger)
+    monkeypatch.setattr(app_module.runner, "crisis_service", CrisisService())
+    try:
+        response = await app_module.health_safety()
+        assert response["safe_to_operate"] is None
+        assert response["ledger_ok"] is None
+        assert path.exists() is empty
+        if empty:
+            assert path.read_text() == ""
+    finally:
+        reset_shared_instances()
+
+
+async def test_whitespace_is_not_a_verified_history(tmp_path, monkeypatch):
+    import app as app_module
+    from services.crisis import CrisisService
+    path = tmp_path / "blank.jsonl"
+    path.write_text(" \n")
+    set_shared_instances(ledger=DecisionLedger(str(path)))
+    monkeypatch.setattr(app_module.runner, "crisis_service", CrisisService())
+    try:
+        assert (await app_module.health_safety())["safe_to_operate"] is None
+        assert path.read_text() == " \n"
+    finally:
+        reset_shared_instances()

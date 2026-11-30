@@ -30,7 +30,7 @@ def test_requests_expire_and_cannot_be_approved(tmp_path):
             session.commit()
 
             # Any command sweeps first; the stale request closes.
-            result = line.handle_command(session, f"YES {request.code}")
+            result = line.handle_command(session, f"YES {request.code}", operator_identity="admin")
             assert result["ok"] is False  # nothing pending to approve
 
             stored = session.query(ApprovalRequest).filter(
@@ -109,5 +109,18 @@ async def test_strongest_objection_travels_to_the_operator(tmp_path):
             )
         response = await app_module.list_operator_requests()
         assert response["requests"][0]["strongest_objection"].startswith("Could read")
+    finally:
+        reset_shared_instances()
+
+
+def test_held_request_expiry_never_becomes_authority(tmp_path):
+    ledger, line = _setup(tmp_path)
+    try:
+        with get_db_session() as session:
+            request = line.request_approval(session, kind="publish", summary="hold me")
+            assert line.handle_command(session, f"HOLD {request.code}", operator_identity="admin")["ok"]
+            request.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            result = line.handle_command(session, f"YES {request.code}", operator_identity="admin")
+            assert not result["ok"] and request.status == "expired"
     finally:
         reset_shared_instances()
