@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+
+# A command answers with one payload. Diagnostics stay available with
+# LOG_LEVEL=INFO; set before any service module creates its logger.
+os.environ.setdefault("LOG_LEVEL", "WARNING")
 
 from services.institution import (
     DEFAULT_DECLARATION_PATH,
@@ -89,10 +94,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command",
         choices=["validate", "preflight", "seed", "run", "report", "canon",
-                 "opus", "advance", "prove", "harvest", "kill"],
+                 "opus", "blueprint", "advance", "prove", "harvest", "kill"],
         help="validate the declaration, show what is authorized, seed the "
              "canonical structure and blueprint, run one shadow cycle, print "
-             "the report, dump the canon, ask what the work has done outside "
+             "the report, dump the canon, render the Opus blueprint, ask what the work has done outside "
              "itself, or move one component along: advance it a level, prove "
              "it with outside evidence, harvest its lesson, kill it",
     )
@@ -109,6 +114,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lesson", help="what this taught, required to harvest")
     parser.add_argument("--reason", help="why, required to kill")
     args = parser.parse_args(argv)
+
+    if args.command == "blueprint":
+        # Markdown, not JSON: this is the source of the Opus Maximus doc.
+        from daleobanks.blueprint import render_markdown
+
+        sys.stdout.write(render_markdown())
+        return 0
 
     try:
         declaration = Declaration.load(args.declaration)

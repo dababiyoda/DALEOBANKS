@@ -24,8 +24,16 @@ def _log_stream():
     return sys.stdout if os.getenv("LOG_STREAM", "stderr") == "stdout" else sys.stderr
 
 
+def _log_level() -> int:
+    """LOG_LEVEL env var, INFO by default. The CLI sets WARNING so one command
+    is one payload, not sixty registration lines in front of it."""
+    import os
+
+    return getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
+
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=_log_level(),
     format='%(message)s',
     handlers=[logging.StreamHandler(_log_stream())]
 )
@@ -63,7 +71,7 @@ def get_logger(name: str) -> logging.Logger:
         handler = logging.StreamHandler(_log_stream())
         handler.setFormatter(JSONFormatter())
         logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
+        logger.setLevel(_log_level())
         logger.propagate = False
     
     return logger

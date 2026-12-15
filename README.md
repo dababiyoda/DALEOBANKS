@@ -17,6 +17,26 @@ python -m daleobanks run         # one full cycle, shadow only
 python -m daleobanks report      # the status report, computed from the store
 ```
 
+### Opus Maximus: the blueprint and the gate
+
+```bash
+python -m daleobanks opus        # what the work has done outside itself
+python -m daleobanks blueprint   # all 62 components, tier by tier, as Markdown
+python -m daleobanks advance --component "one daily edition" --to SKETCHED
+python -m daleobanks prove   --component "one reconciled sale" --tier real_payment \
+                             --ref "invoice 0001 paid by <customer>, settled <date>"
+python -m daleobanks harvest --component "<name>" --lesson "<what it taught>"
+python -m daleobanks kill    --component "<name>" --reason "<why>"
+```
+
+The blueprint is complete; advancement is gated. While more than twelve
+components sit built-but-unproven, `advance` refuses and `opus` names the
+cheapest real-world test instead. `prove` refuses repository paths,
+simulations, and mocks: only an outside consequence moves a component to
+PROVEN. Refusals print `{"ok": false, "refused": ...}` and exit 2. Set
+`LOG_LEVEL=INFO` to see diagnostics on stderr. The full map is
+[docs/DALEOBANKS_OPUS_MAXIMUS.md](docs/DALEOBANKS_OPUS_MAXIMUS.md).
+
 With no declaration file at all it runs anyway, on the mandate's own canon:
 the UNIIMENTE flagship channel and its topic mix, the three community
 pillars, the four-stop rabbit hole with an opposing case and an off-ramp at
@@ -58,6 +78,7 @@ Read these documents before making material changes to DALEOBANKS identity, prod
 - [DALEOBANKS Infinite Goal Chase](docs/DALEOBANKS_INFINITE_GOAL_CHASE.md)
 - [DALEOBANKS Infinite Aspiration Chase and Acceleration Protocol](docs/DALEOBANKS_ASPIRATION_ACCELERATION_PROTOCOL.md)
 - [DALEOBANKS Founder Intent Lineage](docs/DALEOBANKS_FOUNDER_INTENT_LINEAGE.md)
+- [DALEOBANKS Opus Maximus blueprint](docs/DALEOBANKS_OPUS_MAXIMUS.md)
 - [Safety and Rollout](docs/SAFETY_AND_ROLLOUT.md)
 - [Idea Refinery and Venture Cockpit](docs/IDEA_REFINERY.md)
 - [Constitution](constitution.md)

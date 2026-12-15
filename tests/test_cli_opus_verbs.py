@@ -72,3 +72,15 @@ def test_harvest_then_kill_works_at_the_command_line(capsys):
     code, out = _run(capsys, "kill", "--component", "one daily edition",
                      "--reason", "cadence was wrong, not the format")
     assert code == 0 and out["state"] == "KILLED"
+
+
+def test_opus_maximus_doc_is_the_rendered_canon():
+    """The checked-in doc is the canon's own rendering, or it is a claim."""
+    from pathlib import Path
+
+    from daleobanks.blueprint import render_markdown
+
+    doc = Path(__file__).resolve().parent.parent / "docs" / "DALEOBANKS_OPUS_MAXIMUS.md"
+    assert doc.read_text() == render_markdown(), (
+        "regenerate: python -m daleobanks blueprint > docs/DALEOBANKS_OPUS_MAXIMUS.md"
+    )
