@@ -16,12 +16,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 from dataclasses import asdict
-import json
 
 from db.models import ApprovalRequest, Idea, OpportunityPacket, ValidationResult, VentureAssessment, MediaAssetDraft
 from services.validation_results import qualifies_as_external
 from services.ledger import DecisionLedger, get_ledger
+from services.logging_utils import get_logger
 from services.venture_protocol import assessment_to_wire, packet_to_wire
+
+logger = get_logger(__name__)
 
 # The canonical stage names, in loop order. A stage absent from an episode
 # appears in missing_stages so incompleteness is visible, not silent.
@@ -59,25 +61,65 @@ def _ledger_events_for(ledger: DecisionLedger, packet_id: str, related: set[str]
     return events
 
 
-def _critic_outputs(assessments: list) -> list:
-    """Decode bounded contract extensions as data; never evaluate a reason."""
-    outputs = []
-    kinds = {"market_evidence", "unit_economics", "distribution", "legal_regulatory", "execution", "falsification"}
+def _critic_outputs(assessments: list) -> tuple[list, list]:
+    from services.critic_findings import decode_findings
+    outputs, errors = [], []
     for assessment in assessments:
-        for reason in assessment.reasons:
-            if not isinstance(reason, str) or not reason.startswith("critic.v1:") or len(reason) > 65536:
-                continue
-            try:
-                finding = json.loads(reason[len("critic.v1:"):])
-                if (not isinstance(finding, dict) or finding.get("schema_version") != "critic.v1"
-                        or finding.get("critic_type") not in kinds
-                        or finding.get("severity") not in {"low", "medium", "high"}
-                        or not isinstance(finding.get("provenance"), dict)):
-                    continue
-                outputs.append({"assessment_id": assessment.id, **finding})
-            except (TypeError, ValueError):
-                continue
-    return outputs
+        try:
+            outputs.extend({"assessment_id": assessment.id, **finding}
+                           for finding in decode_findings(assessment.reasons))
+        except (TypeError, ValueError):
+            errors.append({"assessment_id": assessment.id, "state": "invalid_or_incomplete"})
+    return outputs, errors
+
+
+def _execution_projection(events: list, *, ledger_verified: bool) -> dict:
+    """Keep last-mile uncertainty stronger than an outer wrapper's dry run."""
+    receipts = [e for e in events if e["event"] in
+                {"external_execution_prepared", "external_execution_result"}]
+    attempts = {}
+    for index, entry in enumerate(receipts):
+        payload = entry["payload"]
+        execution_id = payload.get("execution_id")
+        if not isinstance(execution_id, str) or not execution_id:
+            execution_id = "receipt:" + (entry.get("receipt_hash") or str(index))
+        attempt = attempts.setdefault(execution_id, {
+            "execution_id": execution_id, "prepared": False, "receipt_hashes": [], "reported_outcomes": [],
+        })
+        attempt["receipt_hashes"].append(entry.get("receipt_hash"))
+        if entry["event"] == "external_execution_prepared":
+            attempt["prepared"] = True
+        else:
+            outcome = payload.get("outcome")
+            attempt["reported_outcomes"].append(
+                outcome if isinstance(outcome, str) and outcome in
+                {"succeeded", "definitely_not_executed", "unknown"} else "unknown")
+    for attempt in attempts.values():
+        outcomes = set(attempt["reported_outcomes"])
+        attempt["outcome"] = ("missing" if not outcomes else
+                              next(iter(outcomes)) if len(outcomes) == 1 else "unknown")
+        attempt["outcome_resolved"] = ledger_verified and attempt["outcome"] in {
+            "succeeded", "definitely_not_executed"}
+    states = {attempt["outcome"] for attempt in attempts.values()}
+    state = ("unverifiable" if not ledger_verified else "unknown" if "unknown" in states else
+             "missing" if "missing" in states else next(iter(states)) if len(states) == 1 else
+             "mixed" if states else "not_prepared")
+    return {
+        "execution_receipts": receipts,
+        "execution_attempts": list(attempts.values()),
+        "execution_state": state,
+        "execution_receipts_verified": ledger_verified,
+        "execution_outcome_unresolved": not ledger_verified or any(
+            not attempt["outcome_resolved"] for attempt in attempts.values()),
+        "unresolved_execution_ids": [key for key, attempt in attempts.items() if not attempt["outcome_resolved"]],
+    }
+
+
+def _approval_for_episode(approval: Any, packet_id: str, resources: set) -> bool:
+    payload = approval.payload if isinstance(approval.payload, dict) else {}
+    scope = payload.get("execution_scope")
+    return payload.get("opportunity_packet_id") == packet_id or (
+        isinstance(scope, dict) and isinstance(scope.get("resource"), str) and scope["resource"] in resources)
 
 
 def build_episode(
@@ -100,9 +142,13 @@ def build_episode(
     results = session.query(ValidationResult).filter(
         lambda r: r.opportunity_packet_id == packet_id
     ).all()
+    drafts = session.query(MediaAssetDraft).filter(
+        lambda d: d.source_opportunity_packet_id == packet_id
+    ).all()
+    resources = {packet_id, *(draft.id for draft in drafts)}
     approvals = [
         a for a in session.query(ApprovalRequest).all()
-        if (a.payload or {}).get("opportunity_packet_id") == packet_id
+        if _approval_for_episode(a, packet_id, resources)
     ]
     # CapabilityGrant lands in a later stage; tolerate its absence so the
     # projection is honest about what exists rather than what is planned.
@@ -111,25 +157,28 @@ def build_episode(
         from db.models import CapabilityGrant  # type: ignore
         grants = [
             g for g in session.query(CapabilityGrant).all()
-            if getattr(g, "resource", "") == packet_id
+            if getattr(g, "resource", "") in resources
             or (getattr(g, "metadata", {}) or {}).get("opportunity_packet_id") == packet_id
         ]
     except ImportError:
         pass
 
-    drafts = session.query(MediaAssetDraft).filter(
-        lambda d: d.source_opportunity_packet_id == packet_id
-    ).all()
     related = {packet_id, *(a.id for a in approvals), *(g.id for g in grants),
                *(d.id for d in drafts), *(r.id for r in results), *(a.id for a in assessments)}
-    events = _ledger_events_for(ledger, packet_id, related)
+    try:
+        events = _ledger_events_for(ledger, packet_id, related)
+        ledger_verified = ledger.verify_chain()[0] is True
+    except Exception:
+        logger.exception("Episode execution receipts could not be read or verified")
+        events, ledger_verified = [], False
     decisions = [e for e in events if e["event"] in
                  ("opportunity_decision", "venture_assessment", "validation_result_recorded")]
     executed = [e for e in events if e["event"] == "publish_result"
-                or e["event"].startswith("executed")
-                or e["event"] == "execution_receipt"]
+                or isinstance(e["event"], str) and e["event"].startswith("executed")
+                or e["event"] in {"execution_receipt", "external_execution_result"}]
     policy_events = [e for e in events if e["event"].startswith("policy")]
 
+    critics, critic_errors = _critic_outputs(assessments)
     episode: Dict[str, Any] = {
         "id": packet.id,
         "signal": ({"idea_id": idea.id, "raw_text": idea.raw_text} if idea else None),
@@ -139,7 +188,8 @@ def build_episode(
         "thesis": packet.core_thesis or None,
         "opportunity_packet": packet_to_wire(packet),
         "venture_assessment": [assessment_to_wire(a) for a in assessments] or None,
-        "critic_outputs": _critic_outputs(assessments) or None,
+        "critic_outputs": critics or None,
+        "critic_output_errors": critic_errors,
         "validation_plan": [{"assessment_id": a.id, "steps": a.validation_plan}
                             for a in assessments if a.validation_plan] or None,
         "opportunity_decision": packet.status,
@@ -157,6 +207,7 @@ def build_episode(
         "capability_grant": ([asdict(g) for g in grants] or None),
         "media_draft": ([asdict(d) for d in drafts] or None),
         "executed_action": executed or None,
+        **_execution_projection(events, ledger_verified=ledger_verified),
         "validation_result": [asdict(r) for r in results] or None,
         "final_decision": (next((r.next_decision for r in reversed(results) if r.next_decision), None)
                            or (assessments[-1].go_no_go if assessments else None)
@@ -165,6 +216,9 @@ def build_episode(
         "policy_impact": policy_events or None,
         "ledger_events": events,
     }
+    if executed and episode["execution_state"] == "not_prepared":
+        episode["execution_state"] = "legacy_unclassified"
+        episode["execution_outcome_unresolved"] = True
     episode["missing_stages"] = [s for s in STAGES if not episode.get(s)]
     episode["loop_closed"] = "validation_result" not in episode["missing_stages"]
     # A loop closed only by shadow rehearsals proved the plumbing, not the

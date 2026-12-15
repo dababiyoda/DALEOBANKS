@@ -90,6 +90,10 @@ class PerceptionService:
         widen the agent's perception; pending or rejected ones never do.
         """
         from db.models import DiscoveryProposal
+        from services.evidence_policy import evaluate_work
+        if not evaluate_work(session, "external_evidence_producing",
+                             description="apply human-approved read-only sensing seeds")["allowed"]:
+            return 0
 
         added = 0
         approved = (

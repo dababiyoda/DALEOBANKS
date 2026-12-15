@@ -13,7 +13,7 @@ from services.analytics import AnalyticsService
 from services.kpi import KPIService
 from services.persona_store import PersonaStore
 from services.logging_utils import get_logger
-from db.models import Note
+from db.models import Note, Action
 
 logger = get_logger(__name__)
 
@@ -51,18 +51,33 @@ class PlannerService:
             # Create tactical tasks
             tactical_tasks = await self._generate_tactical_tasks(session, strategic_plan)
             
+            from services.evidence_policy import evaluate_work
+            admitted, blocked = [], []
+            for task in tactical_tasks:
+                decision = evaluate_work(session, task.get("work_category", "internal_expansion"),
+                                         description=task.get("task", ""), ledger=self.ledger)
+                item = {**task, "policy_decision": decision, "external_action_authorized": False}
+                (admitted if decision["allowed"] else blocked).append(item)
+            tactical_tasks = admitted
+
             # Update OKRs
             updated_okrs = await self._update_okrs(session, performance_analysis)
             
             # Store planning note
             plan_summary = f"Weekly plan: {strategic_plan.get('focus', 'general')} focus, {len(tactical_tasks)} tasks, OKR progress: {updated_okrs.get('progress', 0)}%"
-            self.memory.add_improvement_note(session, plan_summary)
+            summary_record = Action(kind="planning_summary", meta_json={"text": plan_summary,
+                                    "evidence_status": "internal_activity"})
+            self.ledger.record("planning_summary", {"action_id": summary_record.id,
+                                                   "admitted": len(tactical_tasks), "blocked": len(blocked)})
+            session.add(summary_record)
+            session.commit()
             
             plan = {
                 "created_at": datetime.now(UTC).isoformat(),
                 "performance_analysis": performance_analysis,
                 "strategic_plan": strategic_plan,
                 "tactical_tasks": tactical_tasks,
+                "blocked_tasks": blocked,
                 "updated_okrs": updated_okrs,
                 "plan_summary": plan_summary
             }
@@ -72,7 +87,7 @@ class PlannerService:
             
         except Exception as e:
             logger.error(f"Weekly planning failed: {e}")
-            return {"error": str(e), "fallback_plan": self._create_fallback_plan()}
+            return {"error": str(e), "fallback_plan": {"tasks": [], "reason": "policy or planning state unavailable"}}
     
     async def _analyze_recent_performance(self, session: Session) -> Dict[str, Any]:
         """Analyze performance over the last week"""
@@ -335,12 +350,19 @@ class PlannerService:
             .first()
         )
         if approved and approved.proposal:
-            return dict(approved.proposal)
+            from services.evidence_policy import evaluate_work
+            if evaluate_work(session, "internal_expansion", description="apply approved goal change",
+                             trace_id=approved.id, ledger=self.ledger)["allowed"]:
+                return dict(approved.proposal)
         return dict(self.default_okr)
 
     def _file_goal_proposal(self, session: Session, proposal: Dict[str, Any], rationale: str) -> None:
         """Record a proposed OKR change, pending human review. Idempotent."""
         from db.models import GoalProposal
+        from services.evidence_policy import evaluate_work
+        if not evaluate_work(session, "internal_expansion", description="propose goal change: " + rationale,
+                             ledger=self.ledger)["allowed"]:
+            return
 
         pending = (
             session.query(GoalProposal)

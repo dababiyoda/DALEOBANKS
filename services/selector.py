@@ -1,6 +1,7 @@
 """Action selection based on persona, drives, optimizer, and constraints."""
 
 import random
+import threading
 from typing import Dict, Any, Optional, List, Mapping
 from datetime import datetime, timedelta, UTC
 
@@ -13,7 +14,7 @@ from services.crisis import CrisisService
 from services.perception import PerceptionService
 from config import get_config
 from db.session import get_db_session
-from db.models import Tweet
+from db.models import Tweet, ValidationResult
 
 try:  # pragma: no cover
     import yaml  # type: ignore
@@ -21,6 +22,7 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 logger = get_logger(__name__)
+_LEARNING_LOCK = threading.RLock()
 
 class Selector:
     """Intelligent action selection service"""
@@ -50,6 +52,7 @@ class Selector:
                 "REST",
             ]
         )
+        self._restore_learning()
         self._last_arm: Optional[str] = None
         self.analytics = analytics_service or AnalyticsService()
         self.crisis = crisis_service or CrisisService()
@@ -136,7 +139,7 @@ class Selector:
 
             # Bandit selection using weighted candidates
             candidates = list(action_probs.keys())
-            selected_action = self.bandit.select(candidates)
+            selected_action = self.bandit.select(candidates, priors=action_probs)
 
             signal_snapshot = self._gather_signal_snapshot()
             self._latest_signal_snapshot = signal_snapshot
@@ -165,17 +168,64 @@ class Selector:
         """Backward compatible alias for `decide_next_action`."""
         return await self.decide_next_action()
 
+    def _restore_learning(self) -> None:
+        """Reconstruct this process's posterior from canonical observed receipts."""
+        from services.evidence_policy import learning_reward
+        from services.ledger import get_ledger
+        ledger = get_ledger()
+        try:
+            with _LEARNING_LOCK, get_db_session() as session:
+                seen = set()
+                for entry in ledger.replay("learning_result_applied"):
+                    item = entry.get("payload") or {}
+                    arm = item.get("arm")
+                    if arm not in self.bandit.state():
+                        continue
+                    admitted = learning_reward(session, base_j=1, result_id=item.get("result_id") or "", arm=arm, ledger=ledger)
+                    if not admitted["observed"]:
+                        continue
+                    key = (admitted["intake_hash"], arm)
+                    if key in seen or item.get("intake_hash", key[0]) != key[0]:
+                        continue
+                    reward = item.get("reward")
+                    if isinstance(reward, (float, int)) and not isinstance(reward, bool) and 0 <= reward <= admitted["reward"]:
+                        self.bandit.record_outcome(key[1], reward)
+                        seen.add(key)
+        except Exception:
+            logger.exception("Unable to reconstruct learning; no unverified posterior promoted")
+
     def record_outcome(self, metrics: Dict[str, Any], arm: Optional[str] = None) -> None:
         """Update bandit state with observed metrics."""
         arm_to_update = arm or self._last_arm
-        if not arm_to_update:
+        if not arm_to_update or arm_to_update not in self.bandit.state():
             return
 
-        reward = metrics.get("j_score", 0.0)
+        # A raw popularity score, internal consensus or unattached global
+        # evidence cannot update the posterior. Recheck canonical receipts.
+        from services.evidence_policy import learning_reward
+        from services.ledger import get_ledger
+        with get_db_session() as session:
+            observed = learning_reward(session,
+                base_j=metrics.get("goal_j_without_fame", metrics.get("qualified_reward", 0.0)),
+                result_id=metrics.get("validation_result_id", ""), arm=arm_to_update)
+        if not observed["observed"]:
+            return
+        ledger = get_ledger()
+        key = (observed["intake_hash"], arm_to_update)
         try:
-            self.bandit.record_outcome(arm_to_update, reward)
+            with _LEARNING_LOCK, get_db_session() as session:
+                hashes = {result.id: result.intake_hash for result in session.query(ValidationResult).all()}
+                previous = [e.get("payload") or {} for e in ledger.replay("learning_result_applied")]
+                if any((item.get("intake_hash") or hashes.get(item.get("result_id")), item.get("arm")) == key
+                       for item in previous):
+                    return
+                reward = observed["reward"]
+                ledger.record("learning_result_applied", {"result_id": observed["result_id"],
+                              "intake_hash": key[0], "arm": key[1], "reward": reward})
+                self.bandit.record_outcome(arm_to_update, reward)
         except Exception as exc:
             logger.error(f"Failed to record bandit outcome: {exc}")
+            return
 
         intensity_used = metrics.get("intensity")
         if intensity_used is None:
@@ -191,7 +241,7 @@ class Selector:
 
         self._last_intensity_by_action[arm_to_update] = intensity_value
 
-        j_score = metrics.get("j_score")
+        j_score = reward
         if j_score is None:
             return
 

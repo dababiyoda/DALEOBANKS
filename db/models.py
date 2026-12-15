@@ -432,6 +432,7 @@ class ValidationResult:
     record_hash: str = ""
     raw_vault_id: str = ""
     provenance_status: str = "legacy_unverified"
+    operator_attestation_receipt: str = ""
     schema_version: str = "1.1"
     opportunity_packet_id: str = ""
     venture_assessment_id: str = ""

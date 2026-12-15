@@ -3,6 +3,8 @@ expansion is denied while the evidence window is empty; a constitutional
 breach hard-zeros the period; zero external evidence means zero
 evidence-weighted progress, however busy the machine was."""
 
+import pytest
+
 from db.models import OpportunityPacket, ValidationResult
 from db.session import get_db_session, init_db
 from services.evidence_policy import (
@@ -19,19 +21,14 @@ from services.ledger import DecisionLedger, set_shared_instances, reset_shared_i
 def _setup(tmp_path):
     init_db()
     ledger = DecisionLedger(path=str(tmp_path / "l.jsonl"))
+    ledger.record("boot", {"mode": "offline-test"})
     set_shared_instances(ledger=ledger)
     return ledger
 
 
 def _record_result(session, tier="conversation", quality=0.6, classification="success"):
-    packet = OpportunityPacket(source="operator", core_thesis="t", evidence=["e"])
-    session.add(packet)
-    session.add(ValidationResult(
-        opportunity_packet_id=packet.id,
-        evidence_tier=tier, evidence_quality=quality,
-        result_classification=classification,
-    ))
-    session.commit()
+    from evidence_helpers import attested_result
+    return attested_result(session, tier=tier, quality=quality, classification=classification)
 
 
 def test_empty_window_denies_internal_expansion_permits_repairs(tmp_path):
@@ -102,6 +99,43 @@ def test_broken_chain_zeroes_health(tmp_path):
         reset_shared_instances()
 
 
+@pytest.mark.parametrize("state", ["missing", "empty", "whitespace", "unreadable", "nonboolean_none", "nonboolean_one"])
+def test_missing_or_unverifiable_ledger_health_is_unknown_and_read_only(tmp_path, monkeypatch, state):
+    init_db()
+    path = tmp_path / "unavailable.jsonl"
+    ledger = DecisionLedger(str(path))
+    if state == "empty":
+        path.touch()
+    elif state == "whitespace":
+        path.write_text(" \n\t\n")
+    elif state != "missing":
+        ledger.record("boot", {"mode": "offline-test"})
+        if state == "unreadable":
+            def unavailable():
+                raise PermissionError("synthetic unreadable ledger")
+            monkeypatch.setattr(ledger, "entries", unavailable)
+        else:
+            monkeypatch.setattr(ledger, "verify_chain", lambda: (None if state == "nonboolean_none" else 1, None))
+    before = path.read_bytes() if path.exists() else None
+    health = constitutional_health(ledger)
+    assert health["state"] == "unknown" and health["healthy"] is None
+    assert health["gate"] == 0 and health["chain_ok"] is None
+    with get_db_session() as session:
+        assert evidence_weighted_j(100, session, ledger)["constitutional_gate"] == 0
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_initialized_ledger_can_report_healthy_without_mutation(tmp_path):
+    ledger = _setup(tmp_path)
+    try:
+        before = ledger.entries()
+        health = constitutional_health(ledger)
+        assert health["healthy"] is True and health["gate"] == 1
+        assert ledger.entries() == before
+    finally:
+        reset_shared_instances()
+
+
 def test_zero_external_evidence_means_zero_progress(tmp_path):
     ledger = _setup(tmp_path)
     try:
@@ -139,8 +173,9 @@ def test_institutional_metrics_report(tmp_path):
 
         assert metrics["validation_results_total"] == 2
         assert metrics["negative_results_retained"] == 1
-        assert 0 < metrics["negative_retention_rate"] < 1
-        assert metrics["episodes"] == 2 and metrics["closed"] == 0  # unattested legacy rows
+        assert metrics["negative_retention_rate"] == 1.0
+        assert metrics["negative_result_share"] == 0.5
+        assert metrics["episodes"] == 2 and metrics["closed"] == 2
         assert metrics["evidence_weighted"]["evidence_weighted_j"] > 0.0
     finally:
         reset_shared_instances()

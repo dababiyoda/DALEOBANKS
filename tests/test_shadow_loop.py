@@ -163,14 +163,8 @@ def test_shadow_loop_does_not_open_the_evidence_window(tmp_path):
             assert after_shadow["allowed"] is False  # a rehearsal is not reality
             assert after_shadow["window"]["empty"] is True
 
-            session.add(ValidationResult(
-                opportunity_packet_id=packet.id,
-                result_classification="negative",
-                evidence_tier="observation",
-                evidence_quality=0.2,
-                causal_note="Real window closed with no response — retained, not erased",
-            ))
-            session.commit()
+            from evidence_helpers import attested_result
+            attested_result(session, packet=packet, classification="negative", tier="observation", quality=0.2)
             after_real = evaluate_work(session, "internal_expansion",
                                        description="new dashboard", ledger=ledger)
         assert after_real["allowed"] is True
