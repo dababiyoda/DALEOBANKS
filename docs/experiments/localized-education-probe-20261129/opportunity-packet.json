@@ -1,0 +1,30 @@
+{
+  "id": "0b3ab510-d54b-5c3d-8419-6e242c8c56f0",
+  "source": "operator_mandate",
+  "source_ref": "d4b68116-dedd-5aa4-ab4f-c73713d88ace",
+  "signal_type": "operator_thought",
+  "observed_pain": "Educational hypothesis only: emergency expenses can create dependence on debt; no account-audience demand has been observed.",
+  "core_thesis": "One plain-Spanish educational post about emergency reserves can elicit substantive voluntary public learning signals or a testable objection within 72 hours on the designated authentic account.",
+  "audience": "Adults who voluntarily encounter the existing authentic brand account and read Spanish; no inferred nationality, immigration status, ethnicity, income, vulnerability or financial need is used for targeting.",
+  "cultural_context": "Plain Spanish from Alfonso's actual language ability; no invented cultural authority",
+  "language": "es",
+  "customer_segment": "Unvalidated voluntary readers",
+  "buyer_type": "none: no sale requested",
+  "urgency": "low",
+  "evidence": [
+    "https://www.consumerfinance.gov/an-essential-guide-to-building-an-emergency-fund/",
+    "https://files.consumerfinance.gov/f/documents/cfpb_ymyg_a-financial-empowerment-toolkit_es.pdf"
+  ],
+  "possible_offer": "General education only; no commercial offer",
+  "monetization_paths": [],
+  "risk_flags": [
+    "finance_education_only",
+    "audience_demand_unvalidated",
+    "account_identity_unverified"
+  ],
+  "smallest_validation_action": "One separately authorized frozen Spanish post; passive 72-hour observation; no automatic followup",
+  "confidence": 0.0,
+  "created_at": "2026-11-29T23:58:04+00:00",
+  "status": "pending",
+  "schema_version": "1.1"
+}
