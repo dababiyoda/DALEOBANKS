@@ -50,6 +50,11 @@ def authorize_write(
 
     if not grant_id or not resource:
         return PublishDecision(False, "no_capability_grant")
+    # A decision supersession may have withdrawn this draft; checked before any grant use is spent.
+    from services.decision_supersession import publication_block
+    blocked = publication_block(resource)
+    if blocked:
+        return PublishDecision(False, blocked, grant_id)
     with get_db_session() as session:
         grant = session.query(CapabilityGrant).filter(lambda g: g.id == grant_id).first()
         approved = (grant.metadata or {}).get("content_sha256") if grant else None
