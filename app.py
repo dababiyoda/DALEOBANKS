@@ -155,6 +155,7 @@ class LaneRequest(BaseModel):
     forbidden_topics: List[str] = []
 
 class ValidationResultRequest(BaseModel):
+    idempotency_key: str = ""
     opportunity_packet_id: str
     venture_assessment_id: str = ""
     experiment_ref: str = ""
@@ -176,6 +177,8 @@ class ValidationResultRequest(BaseModel):
     causal_note: str = ""
     economic_result: str = ""
     trust_result: str = ""
+    objections: List[str] = []
+    qualitative_notes: str = ""
     next_decision: str = ""
     trace_id: str = ""
     metadata: Dict[str, Any] = {}
@@ -1276,106 +1279,26 @@ async def record_validation_result(
     externally observed outcomes become institutional truth, and they are
     ledgered before anything treats them as such. Negative results are
     first-class — zero response is a completed observation."""
-    from services.prompt_firewall import get_firewall
-    from services.venture_protocol import (
-        ALLOWED_EVIDENCE_TIERS, ALLOWED_RESULT_CLASSIFICATIONS,
-    )
+    from services.validation_results import ResultIntakeError, record_result
 
-    if request.result_classification not in ALLOWED_RESULT_CLASSIFICATIONS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"result_classification must be one of {sorted(ALLOWED_RESULT_CLASSIFICATIONS)}",
-        )
-    if request.evidence_tier not in ALLOWED_EVIDENCE_TIERS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"evidence_tier must be one of {sorted(ALLOWED_EVIDENCE_TIERS)}",
-        )
-    if not (0.0 <= request.evidence_quality <= 1.0):
-        raise HTTPException(status_code=422, detail="evidence_quality must be within [0, 1]")
-
-    firewall = get_firewall()
-    with get_db_session() as session:
-        packet = session.query(OpportunityPacket).filter(
-            lambda p: p.id == request.opportunity_packet_id
-        ).first()
-        if packet is None:
-            raise HTTPException(status_code=422, detail="Unknown opportunity_packet_id")
-        if request.venture_assessment_id:
-            assessment = session.query(VentureAssessment).filter(
-                lambda a: a.id == request.venture_assessment_id
-            ).first()
-            if assessment is None:
-                raise HTTPException(status_code=422, detail="Unknown venture_assessment_id")
-
-        result = ValidationResult(
-            opportunity_packet_id=request.opportunity_packet_id,
-            venture_assessment_id=request.venture_assessment_id,
-            experiment_ref=request.experiment_ref,
-            capability_grant_id=request.capability_grant_id,
-            account_lane_id=request.account_lane_id,
-            validation_type=request.validation_type,
-            hypothesis=firewall.sanitize(request.hypothesis).strip(),
-            intervention=firewall.sanitize(request.intervention).strip(),
-            observation_window_start=request.observation_window_start,
-            observation_window_end=request.observation_window_end,
-            success_threshold=request.success_threshold,
-            failure_threshold=request.failure_threshold,
-            measured_outcomes=request.measured_outcomes,
-            raw_evidence_refs=[firewall.sanitize(r).strip() for r in request.raw_evidence_refs],
-            evidence_tier=request.evidence_tier,
-            evidence_quality=request.evidence_quality,
-            confounders=[firewall.sanitize(c).strip() for c in request.confounders],
-            result_classification=request.result_classification,
-            causal_note=firewall.sanitize(request.causal_note).strip(),
-            economic_result=request.economic_result,
-            trust_result=request.trust_result,
-            next_decision=firewall.sanitize(request.next_decision).strip(),
-            recorded_by=getattr(context, "subject", "") or "admin",
-            trace_id=request.trace_id,
-            metadata=request.metadata,
-        )
-        session.add(result)
-        session.commit()
-    # Ledgered before it is treated as institutional truth.
-    get_ledger().record("validation_result_recorded", {
-        "id": result.id,
-        "opportunity_packet_id": result.opportunity_packet_id,
-        "result_classification": result.result_classification,
-        "evidence_tier": result.evidence_tier,
-        "evidence_quality": result.evidence_quality,
-    })
-    return {"success": True, "id": result.id,
+    try:
+        with get_db_session() as session:
+            result, duplicate = record_result(
+                session, request.model_dump(),
+                operator=getattr(context, "subject", "") or "admin",
+                ledger=get_ledger(),
+            )
+    except ResultIntakeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"success": True, "id": result.id, "duplicate": duplicate,
             "result_classification": result.result_classification}
 
 
 def _validation_result_to_dict(r: ValidationResult) -> Dict[str, Any]:
-    return {
-        "id": r.id, "schema_version": r.schema_version,
-        "opportunity_packet_id": r.opportunity_packet_id,
-        "venture_assessment_id": r.venture_assessment_id,
-        "experiment_ref": r.experiment_ref,
-        "capability_grant_id": r.capability_grant_id,
-        "account_lane_id": r.account_lane_id,
-        "validation_type": r.validation_type,
-        "hypothesis": r.hypothesis, "intervention": r.intervention,
-        "observation_window_start": r.observation_window_start,
-        "observation_window_end": r.observation_window_end,
-        "success_threshold": r.success_threshold,
-        "failure_threshold": r.failure_threshold,
-        "measured_outcomes": r.measured_outcomes,
-        "raw_evidence_refs": r.raw_evidence_refs,
-        "evidence_tier": r.evidence_tier,
-        "evidence_quality": r.evidence_quality,
-        "confounders": r.confounders,
-        "result_classification": r.result_classification,
-        "causal_note": r.causal_note,
-        "economic_result": r.economic_result,
-        "trust_result": r.trust_result,
-        "next_decision": r.next_decision,
-        "recorded_by": r.recorded_by, "trace_id": r.trace_id,
-        "created_at": r.created_at.isoformat(),
-    }
+    from dataclasses import asdict
+    result = asdict(r)
+    result["created_at"] = r.created_at.isoformat()
+    return result
 
 
 @app.get("/api/validation-results")
