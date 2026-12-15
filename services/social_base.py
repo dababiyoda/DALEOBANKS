@@ -1,10 +1,9 @@
 """Common utilities for multi-platform social clients.
 
-``BaseSocialClient.publish`` is a template method: it runs the safety gate
-(ledger record, kill switch, rate governor) and then delegates to the
-subclass's ``_publish_impl``. Any new platform adapter is therefore logged,
-kill-switched, and rate-governed the moment it inherits the base class —
-safety is inherited, never re-implemented.
+``BaseSocialClient.publish`` logs preparation and keeps unimplemented adapters
+inert. The supported X transport validates exact authority immediately before
+its raw side effect. New live adapters require an explicit reviewed boundary;
+inheriting this class or possessing credentials grants no execution authority.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 import uuid
 
-from services.ledger import get_kill_switch, get_ledger, get_rate_governor
+from services.ledger import get_kill_switch, get_ledger
 from services.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -39,6 +38,9 @@ class BaseSocialClient:
     """Interface and helpers for social network adapters."""
 
     platform: str = "base"
+    supports_live: bool = False
+    authority_at_transport: bool = False
+    account_id: str = ""
 
     def __init__(self, *, enabled: bool, live: bool) -> None:
         self.enabled = enabled
@@ -50,78 +52,80 @@ class BaseSocialClient:
         self.live = live
 
     async def publish(
-        self,
-        *,
-        content: str,
-        kind: str = "post",
-        in_reply_to: Optional[str] = None,
-        quote_to: Optional[str] = None,
-        intensity: int = 1,
+        self, *, content: str, kind: str = "post", in_reply_to: Optional[str] = None,
+        quote_to: Optional[str] = None, intensity: int = 1,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> SocialPostResult:
-        """Gated publish: ledger every attempt, honor the kill switch and
-        rate governor, then delegate to the platform's ``_publish_impl``."""
+        """Preparation wrapper; supported raw transports revalidate at last mile.
 
+        Inert adapters do not consume authority. Generic adapters are inert until
+        explicitly implemented and registered; X validates again in its raw API
+        wrapper, so calling _publish_impl directly cannot skip its grant check.
+        """
+        from config import get_config
+        from services.publish_authority import authorize_publish, content_sha256
         ledger = get_ledger()
-        ledger.record(
-            "publish_attempt",
-            {
-                "platform": self.platform,
-                "kind": kind,
-                "intensity": intensity,
-                "live": self.live,
-                "chars": len(content),
-            },
-        )
+        meta = metadata or {}
+        def disarm(reason):
+            try:
+                get_kill_switch().set_armed(False, reason=reason)
+            except Exception:
+                logger.exception("Publication safety disarm receipt unavailable")
 
-        if not get_kill_switch().armed:
-            # Fail-safe to silence: nothing goes live while disarmed, even if
-            # a subclass forgets its own LIVE check.
-            result = await self._dry_run(kind=kind, metadata=metadata)
-        elif not get_rate_governor().allow(self.platform):
-            ledger.record(
-                "publish_gated",
-                {"platform": self.platform, "kind": kind, "reason": "rate_governor"},
-            )
-            logger.warning("Rate governor blocked live %s on %s", kind, self.platform)
-            result = await self._dry_run(kind=kind, metadata=metadata)
-        else:
-            # Armed and under the rate limit is not enough: a live post needs
-            # a human-approved grant for exactly this draft and platform.
-            from services.publish_authority import authorize_publish, content_sha256
-
+        try:
+            ledger.record("publish_attempt", {"platform": self.platform, "kind": kind,
+                          "live": self.live, "chars": len(content)})
+        except Exception:
+            logger.exception("Publication attempt ledger unavailable")
+            disarm("publication_attempt_receipt_unavailable")
+            return await self._dry_run(kind=kind, metadata=metadata)
+        result = None
+        reason = ""
+        if self.enabled is not True or self.live is not True or get_config().LIVE is not True or get_kill_switch().armed is not True:
+            reason = "disarmed_or_disabled"
+        elif self.supports_live is not True:
+            reason = "adapter_not_implemented"
+        elif meta.get("media"):
+            # A file upload is a separate consequential action. Freeze the
+            # returned media ID in a new post approval; never bundle implicitly.
+            reason = "media_upload_requires_separate_approval"
+        elif self.authority_at_transport is not True:
             decision = authorize_publish(
                 platform=self.platform, kind=kind, content=content, metadata=metadata,
+                account_id=self.account_id, in_reply_to=in_reply_to, quote_to=quote_to,
             )
             if not decision.allowed:
-                ledger.record(
-                    "publish_gated",
-                    {"platform": self.platform, "kind": kind, "reason": decision.reason,
-                     "capability_grant_id": decision.grant_id,
-                     "content_sha256": content_sha256(content)},
-                )
-                result = await self._dry_run(kind=kind, metadata=metadata)
-            else:
-                result = None
-        if result is None:
-            result = await self._publish_impl(
-                content=content,
-                kind=kind,
-                in_reply_to=in_reply_to,
-                quote_to=quote_to,
-                intensity=intensity,
-                metadata=metadata,
-            )
-
-        ledger.record(
-            "publish_result",
-            {
-                "platform": result.platform,
-                "kind": kind,
-                "post_id": result.post_id,
-                "dry_run": result.dry_run,
-            },
-        )
+                reason = decision.reason
+        if reason:
+            try:
+                ledger.record("publish_gated", {"platform": self.platform, "kind": kind,
+                              "reason": reason, "capability_grant_id": meta.get("capability_grant_id", ""),
+                              "content_sha256": content_sha256(content)})
+            except Exception:
+                logger.exception("Publication refusal receipt unavailable")
+                disarm("publication_refusal_receipt_unavailable")
+            result = await self._dry_run(kind=kind, metadata=metadata)
+        else:
+            try:
+                result = await self._publish_impl(content=content, kind=kind,
+                    in_reply_to=in_reply_to, quote_to=quote_to, intensity=intensity, metadata=metadata)
+            except Exception:
+                logger.exception("Publication outcome unknown")
+                disarm("publication_outcome_unknown")
+                try:
+                    ledger.record("external_execution_result", {"outcome": "unknown",
+                                  "capability_grant_id": meta.get("capability_grant_id", ""),
+                                  "trace_id": meta.get("trace_id", ""), "platform": self.platform})
+                except Exception:
+                    logger.exception("Publication unknown-outcome receipt unavailable")
+                result = await self._dry_run(kind=kind, metadata={**meta, "outcome": "unknown"})
+        try:
+            ledger.record("publish_result", {"platform": result.platform, "kind": kind,
+                          "post_id": result.post_id, "dry_run": result.dry_run})
+        except Exception:
+            logger.exception("Publication result receipt unavailable")
+            disarm("publication_result_receipt_unavailable")
+            result.meta = {**(result.meta or {}), "receipt_status": "unavailable"}
         return result
 
     async def _publish_impl(

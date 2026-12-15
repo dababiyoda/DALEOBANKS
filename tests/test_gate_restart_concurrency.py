@@ -20,6 +20,13 @@ from services.decision_episode import build_episode
 from services.ledger import DecisionLedger, KillSwitch, set_shared_instances, reset_shared_instances
 from services.operator_line import OperatorLine
 from tests.test_shadow_loop import _shadow_loop
+from tests.grant_helpers import make_scope, execution_kwargs
+
+
+@pytest.fixture(autouse=True)
+def synthetic_armed_gate(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr("services.capability.get_kill_switch", lambda: SimpleNamespace(armed=True))
 
 
 def test_shadow_episode_survives_restart(monkeypatch, tmp_path):
@@ -83,12 +90,12 @@ def test_concurrent_consumption_cannot_exceed_the_grant(tmp_path):
         with get_db_session() as session:
             request = line.request_approval(
                 session, kind="publish", summary="Publish one draft, three times at most",
-                payload={"draft_id": "draft-c"},
+                payload={"draft_id": "draft-c", "execution_scope": make_scope("draft-c", uses=3)},
             )
-            line.handle_command(session, f"YES {request.code}")
+            line.handle_command(session, f"YES {request.code}", operator_identity="admin")
             grant = service.mint_from_approval(
                 session, request.id, "publish_post", "publish draft-c", "draft-c",
-                named_targets=["lane-main"], maximum_uses=3,
+                maximum_uses=3,
             )
             grant.named_targets = _SlowTargets(grant.named_targets)
 
@@ -100,7 +107,7 @@ def test_concurrent_consumption_cannot_exceed_the_grant(tmp_path):
             with get_db_session() as session:
                 try:
                     service.validate_and_consume(
-                        session, grant.id, "publish_post", "draft-c", target="lane-main",
+                        session, grant.id, "publish_post", "draft-c", **execution_kwargs(grant),
                     )
                     outcomes.append("ok")
                 except CapabilityError:
@@ -130,12 +137,12 @@ def test_revocation_racing_consumption_leaves_no_use_after_revoke(tmp_path):
         with get_db_session() as session:
             request = line.request_approval(
                 session, kind="publish", summary="Publish one draft, revocable",
-                payload={"draft_id": "draft-r"},
+                payload={"draft_id": "draft-r", "execution_scope": make_scope("draft-r", uses=10)},
             )
-            line.handle_command(session, f"YES {request.code}")
+            line.handle_command(session, f"YES {request.code}", operator_identity="admin")
             grant = service.mint_from_approval(
                 session, request.id, "publish_post", "publish draft-r", "draft-r",
-                named_targets=["lane-main"], maximum_uses=10,
+                maximum_uses=10,
             )
             grant.named_targets = _SlowTargets(grant.named_targets)
 
@@ -146,7 +153,7 @@ def test_revocation_racing_consumption_leaves_no_use_after_revoke(tmp_path):
             with get_db_session() as session:
                 try:
                     service.validate_and_consume(
-                        session, grant.id, "publish_post", "draft-r", target="lane-main",
+                        session, grant.id, "publish_post", "draft-r", **execution_kwargs(grant),
                     )
                 except CapabilityError:
                     pass

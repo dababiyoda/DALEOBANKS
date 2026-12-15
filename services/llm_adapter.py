@@ -36,7 +36,7 @@ class LLMAdapter:
         self.config = get_config()
         self.settings = model_settings()
         self.model = self.settings.model
-        self.client = None if self.settings.provider == "template" else openai.AsyncOpenAI(
+        self.client = None if self.settings.provider in {"template", "openai"} else openai.AsyncOpenAI(
             api_key=self.settings.api_key,
             base_url=self.settings.base_url,
             timeout=120.0,
@@ -100,6 +100,16 @@ class LLMAdapter:
         Returns:
             Generated text response
         """
+        # Selecting a paid provider or possessing its key is not a cost grant.
+        if self.settings.provider == "openai":
+            from services.ledger import get_ledger
+            try:
+                get_ledger().record("external_transport_blocked", {
+                    "transport": "hosted_chat", "reason": "cost_scoped_transport_unimplemented",
+                })
+            except Exception:
+                logger.exception("Hosted inference refusal could not be ledgered")
+            return self._template_fallback(system, messages)
         # No provider call is made in explicitly offline template mode.
         if self.client is None:
             return self._template_fallback(system, messages)

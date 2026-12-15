@@ -66,7 +66,7 @@ class MediaStubXClient:
 
 
 @pytest.mark.asyncio
-async def test_multiplexer_uploads_media_before_post(monkeypatch):
+async def test_multiplexer_refuses_implicit_media_upload_batch(monkeypatch):
     config = get_config()
     previous_live = config.LIVE
     config.LIVE = True
@@ -97,7 +97,7 @@ async def test_multiplexer_uploads_media_before_post(monkeypatch):
 
     config.LIVE = previous_live
 
-    assert x_client.uploads == [("sample.png", "image")]
-    assert x_client.tweets[0]["media_ids"] == ["media123"]
-    assert results["x"].dry_run is False
-    assert results["x"].post_id == "tweet456"
+    assert x_client.uploads == []
+    assert x_client.tweets == []
+    assert results["x"].dry_run is True
+    assert grant.uses_consumed == 0

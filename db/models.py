@@ -293,6 +293,7 @@ class ApprovalRequest:
     # fixed at decision time. A grant may mint only while the request
     # still hashes to this value: the approved intent is immutable.
     approved_digest: str = ""
+    decided_by: str = ""
 
 
 @dataclass
@@ -310,7 +311,15 @@ class CapabilityGrant:
     action_type: str = ""  # e.g. "publish_post" | "send_dm" | "run_validation"
     exact_action: str = ""  # human-readable exact act authorized
     resource: str = ""  # exact resource id (draft id, packet id, lane id...)
+    resource_type: str = ""
+    platform: str = ""
     account_lane_id: str = ""
+    account_id: str = ""
+    target: str = ""
+    payload_sha256: str = ""
+    scope_digest: str = ""
+    approval_digest: str = ""
+    status: str = "active"
     named_targets: List[str] = field(default_factory=list)
     max_cost: float = 0.0
     currency: str = "USD"

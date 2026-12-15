@@ -19,6 +19,8 @@ TEXT = "Financial independence is not selfish. (Educational only — not financi
 
 class Platform(BaseSocialClient):
     platform = "x"
+    supports_live = True
+    account_id = "test-account"
 
     def __init__(self):
         super().__init__(enabled=True, live=True)
@@ -82,8 +84,12 @@ async def test_anything_wider_than_the_approval_fails_closed(live, case):
     result = await client.publish(content=content, metadata=metadata)
     assert result.dry_run is True and client.sent == []
     if case == "wrong_text":
-        assert _reasons(live) == ["content_outside_approved_intent"]
+        assert _reasons(live) == ["capability_rejected: payload_sha256_mismatch"]
         assert grant.uses_consumed == 0  # refused before any use was spent
+    elif case == "wrong_platform":
+        assert _reasons(live) == ["authentic_account_lane_unavailable"]
+    elif case == "forged_grant":
+        assert _reasons(live) == ["incomplete_execution_scope"]
     else:
         assert _reasons(live)[0].startswith("capability_rejected")
 

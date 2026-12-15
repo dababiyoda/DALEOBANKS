@@ -10,13 +10,12 @@ signature validation) live in ``services/operator_notifications.py``; the
 briefing/interview/opinion logic is small enough to live here until it isn't.
 
 Command grammar (first word, case-insensitive; ``<code>`` is the request's
-4-character approval code, also accepted as a unique id prefix):
+4-character approval code or the full request ID):
 
     YES <code>          approve exactly that request — never standing autonomy
-                        (a bare YES works only when exactly one P1 request is
-                        pending; otherwise it is rejected)
+                        (a bare YES is always rejected)
     NO [<code>]         reject the request
-    EDIT [<code>] <text> approve with the operator's replacement text
+    EDIT <code> <text> approve with the operator's replacement text
     WHY [<code>]        explain why the agent is asking
     HOLD [<code>]       park the request for later (YES/NO still work on it)
     FREEZE              immediately disarm all outbound action (kill switch)
@@ -42,7 +41,7 @@ from services.operator_notifications import validate_twilio_signature  # re-expo
 logger = get_logger(__name__)
 
 HELP_TEXT = (
-    "Commands: YES <code>, NO [code], EDIT [code] <text>, WHY [code], "
+    "Commands: YES <code>, NO [code], EDIT <code> <text>, WHY [code], "
     "HOLD [code], FREEZE, NEWS, INTERVIEW, OPINION: <thought>"
 )
 
@@ -91,7 +90,11 @@ class OperatorLine:
         payload) collapse into the existing one — the queue must never
         manufacture approval demand. Requests expire; silence is never
         consent, and an expired request simply closes."""
-        payload = payload or {}
+        from copy import deepcopy
+        self.sweep_expired(session)
+        payload = deepcopy(payload or {})
+        if priority not in {"P1", "P2"}:
+            raise ValueError("priority must be P1 or P2")
         if payload:  # only a non-empty payload identifies the same act
             for existing in session.query(ApprovalRequest).all():
                 if (existing.status == "pending" and existing.kind == kind
@@ -114,12 +117,9 @@ class OperatorLine:
         session.add(request)
         session.commit()
 
+        # Preparing an approval is local, not standing authority to contact
+        # anyone or incur Twilio fees. The dashboard is the approval queue.
         sms_sent = False
-        if self.sms_configured:
-            sms_sent = notifications.send_sms(
-                f"[DaLeoBanks {request.code}/{priority}] {summary} — reply "
-                f"YES {request.code} / NO {request.code} / WHY {request.code}"
-            )
         self.ledger.record("operator_prompted", {
             "id": request.id,
             "code": request.code,
@@ -137,7 +137,7 @@ class OperatorLine:
         expired = 0
         now = datetime.now(UTC)
         for request in session.query(ApprovalRequest).all():
-            if (request.status == "pending" and request.expires_at
+            if (request.status in _DECIDABLE and request.expires_at
                     and now >= request.expires_at):
                 request.status = "expired"
                 request.decided_at = now
@@ -153,7 +153,8 @@ class OperatorLine:
     # ------------------------------------------------------------------ #
     # Inbound: executing operator commands
     # ------------------------------------------------------------------ #
-    def handle_command(self, session: Any, text: str, via: str = "dashboard") -> Dict[str, Any]:
+    def handle_command(self, session: Any, text: str, via: str = "dashboard", *,
+                       operator_identity: Optional[str] = None) -> Dict[str, Any]:
         self.sweep_expired(session)
         raw = (text or "").strip()
         if not raw:
@@ -163,10 +164,13 @@ class OperatorLine:
         cmd = head.upper().rstrip(":")
         rest = rest.strip()
 
+        if cmd in ("YES", "NO", "HOLD", "EDIT") and not operator_identity:
+            return self._done(cmd, via, ok=False, reply="An authenticated operator identity is required.")
+
         if cmd in ("YES", "NO", "HOLD"):
-            return self._decide(session, cmd, rest, via)
+            return self._decide(session, cmd, rest, via, operator_identity)
         if cmd == "EDIT":
-            return self._edit(session, rest, via)
+            return self._edit(session, rest, via, operator_identity)
         if cmd == "WHY":
             return self._why(session, rest, via)
         if cmd == "FREEZE":
@@ -180,7 +184,7 @@ class OperatorLine:
             return self._opinion(session, rest, via)
         return self._done(cmd, via, ok=False, reply=f"Unknown command. {HELP_TEXT}")
 
-    def _decide(self, session: Any, cmd: str, arg: str, via: str) -> Dict[str, Any]:
+    def _decide(self, session: Any, cmd: str, arg: str, via: str, operator_identity: str) -> Dict[str, Any]:
         request, error = self._resolve(session, arg, command=cmd)
         if request is None:
             return self._done(cmd, via, ok=False, reply=error)
@@ -189,38 +193,44 @@ class OperatorLine:
         request.status = status
         request.decided_at = datetime.now(UTC)
         request.decided_via = via
+        request.decided_by = operator_identity
         if cmd == "YES":
             from services.capability import approval_digest
             request.approved_digest = approval_digest(request)
             self.ledger.record("approval_digest_fixed", {
-                "id": request.id, "digest": request.approved_digest})
+                "id": request.id, "digest": request.approved_digest, "operator": operator_identity})
         session.commit()
         reply = f"{status.capitalize()} [{request.code}]: {request.summary}"
         if cmd == "YES":
             reply += " (this approval covers only this request)"
         return self._done(cmd, via, ok=True, reply=reply, request_id=request.id)
 
-    def _edit(self, session: Any, rest: str, via: str) -> Dict[str, Any]:
-        maybe_code, _, text = rest.partition(" ")
-        request, _ = self._resolve(session, maybe_code, command="EDIT") if maybe_code else (None, None)
+    def _edit(self, session: Any, rest: str, via: str, operator_identity: str) -> Dict[str, Any]:
+        code, _, text = rest.partition(" ")
+        request, error = self._resolve(session, code, command="EDIT")
         if request is None:
-            # No code given — the whole rest is the replacement text.
-            request, error = self._resolve(session, "", command="EDIT")
-            text = rest
-            if request is None:
-                return self._done("EDIT", via, ok=False, reply=error)
+            return self._done("EDIT", via, ok=False, reply=error)
         text = text.strip()
         if not text:
             return self._done("EDIT", via, ok=False, reply="EDIT needs replacement text.")
 
+        if "execution_scope" in request.payload:
+            from services.execution_scope import payload_hash
+            original = request.payload.get("execution_payload")
+            if not isinstance(original, dict) or "text" not in original:
+                return self._done("EDIT", via, ok=False,
+                                  reply="This act needs a new complete execution payload before approval.")
+            original["text"] = text
+            request.payload["execution_scope"]["payload_sha256"] = payload_hash(original)
         request.payload["operator_edit"] = text
         request.status = "edited"
         request.decided_at = datetime.now(UTC)
         request.decided_via = via
+        request.decided_by = operator_identity
         from services.capability import approval_digest
         request.approved_digest = approval_digest(request)
         self.ledger.record("approval_digest_fixed", {
-            "id": request.id, "digest": request.approved_digest})
+            "id": request.id, "digest": request.approved_digest, "operator": operator_identity})
         session.commit()
         return self._done(
             "EDIT", via, ok=True,
@@ -256,31 +266,24 @@ class OperatorLine:
     def _resolve(
         self, session: Any, arg: str, command: str = "YES"
     ) -> Tuple[Optional[ApprovalRequest], Optional[str]]:
-        """Find the request a command targets.
+        """Resolve explicit authority against all history, never a new request.
 
-        With an argument, match the approval code exactly or a unique id
-        prefix. Bare YES is honored only when exactly one P1 request is
-        pending — everything else must name its code, so the wrong action
-        can never be approved by accident. Bare NO/HOLD/WHY/EDIT work when
-        exactly one request is pending (rejecting or querying the only
-        request is not a spoofable act)."""
+        Short-code collisions across history require the full immutable ID.
+        A stale code or partial ID cannot fall through to another open request.
+        """
         arg = (arg or "").strip().lower()
-        candidates: List[ApprovalRequest] = (
-            session.query(ApprovalRequest)
-            .filter(lambda r: r.status in _DECIDABLE)
-            .order_by(lambda r: r.created_at, descending=True)
-            .all()
-        )
+        history = session.query(ApprovalRequest).all()
+        candidates = [r for r in history if r.status in _DECIDABLE]
         if arg:
-            matches = [
-                r for r in candidates
-                if r.code.lower() == arg or r.id.lower().startswith(arg)
-            ]
-            if len(matches) == 1:
+            matches = [r for r in history if r.code.lower() == arg or r.id.lower() == arg]
+            if len(matches) == 1 and matches[0].status in _DECIDABLE:
                 return matches[0], None
-            if not matches:
-                return None, f"No open request matches '{arg.upper()}'."
-            return None, f"'{arg.upper()}' is ambiguous ({len(matches)} matches)."
+            if len(matches) > 1:
+                return None, "Ambiguous historical code; use the full request ID."
+            return None, f"No open request matches '{arg.upper()}'."
+        if command in {"YES", "EDIT"}:
+            codes = ", ".join(r.code for r in candidates[:5])
+            return None, f"Include the exact code or full ID for {command}. Pending: {codes}"
 
         pending = [r for r in candidates if r.status == "pending"]
         if not pending:
@@ -289,13 +292,7 @@ class OperatorLine:
             codes = ", ".join(f"{r.code}({r.priority})" for r in pending[:5])
             return None, f"{len(pending)} requests pending — name one: {codes}"
 
-        only = pending[0]
-        if command == "YES" and only.priority != "P1":
-            return None, (
-                f"Include the code to approve: YES {only.code} "
-                f"({only.priority} requests always need their code)"
-            )
-        return only, None
+        return pending[0], None
 
     # ------------------------------------------------------------------ #
     # Briefings

@@ -24,6 +24,8 @@ THOUGHT = ("Financial independence is not selfish. It is protection from systems
 
 class Platform(BaseSocialClient):
     platform = "x"
+    supports_live = True
+    account_id = "test-account"
 
     def __init__(self):
         super().__init__(enabled=True, live=True)
@@ -65,8 +67,9 @@ def chain(tmp_path, monkeypatch):
         actions = client.assessment_to_actions(session, assessment, packet, line)
         draft = actions["landing_page"]
         draft.platform = "x"
+        draft.account_lane = "test-lane"
         approval = actions["approval_request"]
-        line.handle_command(session, f"YES {approval.code}")
+        line.handle_command(session, f"YES {approval.code}", operator_identity="admin")
     loop.close()
     yield {"ledger": ledger, "mux": mux, "packet": packet, "draft": draft,
            "approval": approval}
@@ -79,12 +82,10 @@ async def _approve_draft(draft_id):
 
 
 async def _mint(c, resource=None):
-    out = await app_module.create_capability_grant(app_module.CapabilityGrantRequest(
-        approval_request_id=c["approval"].id, action_type="publish_post",
-        exact_action="publish the approved landing draft",
-        resource=resource or c["draft"].id, named_targets=["x"],
-    ), None)
-    return out["grant"]["id"]
+    from tests.grant_helpers import mint_publish_grant
+    grant = mint_publish_grant("x", c["draft"].draft_text, draft_id=resource or c["draft"].id)
+    grant.metadata["opportunity_packet_id"] = c["packet"].id
+    return grant.id
 
 
 async def _execute(draft_id, grant_id):

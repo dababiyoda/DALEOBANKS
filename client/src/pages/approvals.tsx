@@ -20,6 +20,15 @@ interface OperatorRequest {
   payload: Record<string, unknown>;
   status: string;
   created_at: string;
+  expires_at: string | null;
+  strongest_objection: string;
+}
+
+interface OperatorQueue {
+  count: number;
+  requests: OperatorRequest[];
+  batched_count: number;
+  median_decision_latency_seconds: number | null;
 }
 
 interface DiscoveryProposal {
@@ -72,8 +81,8 @@ function AdminUnlock({ onUnlocked }: { onUnlocked: () => void }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          Approvals change what the agent is allowed to become. Paste the
-          ADMIN_TOKEN (from your secrets) to mint a 12-hour admin session.
+          Review the exact request before deciding. Approval never enables LIVE
+          or grants standing permission. Unlock with your operator token.
         </p>
         <Label htmlFor="admin-token">Admin token</Label>
         <Input
@@ -106,19 +115,28 @@ export default function Approvals() {
     refetchInterval: 30000,
   });
 
-  const { data: operatorPending } = useQuery<{ count: number; requests: OperatorRequest[] }>({
+  const { data: operatorPending } = useQuery<OperatorQueue>({
     queryKey: ["/api/operator/requests?status_filter=pending"],
+    enabled: unlocked,
     refetchInterval: 30000,
   });
 
-  const { data: operatorApproved } = useQuery<{ count: number; requests: OperatorRequest[] }>({
+  const { data: operatorApproved } = useQuery<OperatorQueue>({
     queryKey: ["/api/operator/requests?status_filter=approved"],
+    enabled: unlocked,
     refetchInterval: 60000,
   });
 
-  const { data: operatorRejected } = useQuery<{ count: number; requests: OperatorRequest[] }>({
+  const { data: operatorRejected } = useQuery<OperatorQueue>({
     queryKey: ["/api/operator/requests?status_filter=rejected"],
+    enabled: unlocked,
     refetchInterval: 60000,
+  });
+
+  const { data: operatorExpired } = useQuery<OperatorQueue>({
+    queryKey: ["/api/operator/requests?status_filter=expired"],
+    enabled: unlocked,
+    refetchInterval: 30000,
   });
 
   const handleAuthFailure = () => {
@@ -162,9 +180,9 @@ export default function Approvals() {
   });
 
   const decideOperator = useMutation({
-    mutationFn: ({ code, approve }: { code: string; approve: boolean }) =>
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
       api.post("/api/operator/command", {
-        command: `${approve ? "YES" : "NO"} ${code}`,
+        command: `${approve ? "YES" : "NO"} ${id}`,
       }),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({
@@ -192,6 +210,7 @@ export default function Approvals() {
   const decidedOperator = [
     ...(operatorApproved?.requests ?? []),
     ...(operatorRejected?.requests ?? []),
+    ...(operatorExpired?.requests ?? []),
   ].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 20);
 
   return (
@@ -200,7 +219,8 @@ export default function Approvals() {
         <div>
           <h1 className="text-3xl font-bold text-foreground">Approvals</h1>
           <p className="text-muted-foreground mt-1">
-            The agent proposes; you decide. Nothing here takes effect without you.
+            Review the content, exact scope, expiry and strongest objection.
+            Your decision covers this request only.
           </p>
         </div>
         {unlocked && (
@@ -228,11 +248,15 @@ export default function Approvals() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {unlocked && <p className="text-sm text-muted-foreground mb-3">
+            {operatorPending?.batched_count ?? 0} additional requests waiting · {operatorExpired?.count ?? 0} expired.
+            {operatorPending?.median_decision_latency_seconds != null &&
+              ` Median decision time: ${Math.round(operatorPending.median_decision_latency_seconds)} seconds.`}
+          </p>}
           {pendingOperator.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Nothing pending. Public posting, outreach, paid offers, and
-              validation plans all queue here — each with a one-time approval
-              code, answerable here or by SMS.
+              {unlocked ? "No active requests. Silence and queue overflow never authorize an action."
+                : "Unlock to view the private approval queue."}
             </p>
           ) : (
             <div className="space-y-3">
@@ -253,20 +277,34 @@ export default function Approvals() {
                     {r.rationale && (
                       <p className="text-xs text-muted-foreground mt-1">{r.rationale}</p>
                     )}
+                    <p className="text-xs mt-2">
+                      Expires: {r.expires_at ? new Date(r.expires_at).toLocaleString() : "Missing; execution blocked"}
+                    </p>
+                    <p className="text-sm mt-2">
+                      <strong>Strongest objection: </strong>{r.strongest_objection || "Not provided"}
+                    </p>
+                    <pre className="text-xs mt-2 whitespace-pre-wrap break-all rounded bg-muted p-3" aria-label="Exact approval payload">
+                      {JSON.stringify(r.payload, null, 2)}
+                    </pre>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Approval records a decision. A complete scoped grant and separate arming are still required for execution.
+                    </p>
                   </div>
                   <div className="flex gap-2">
                     <Button
                       size="sm"
-                      disabled={!unlocked || decideOperator.isPending}
-                      onClick={() => decideOperator.mutate({ code: r.code, approve: true })}
+                      disabled={!unlocked || decideOperator.isPending || !r.expires_at || Date.parse(r.expires_at) <= Date.now()}
+                      aria-label={`Approve request ${r.code}`}
+                      onClick={() => decideOperator.mutate({ id: r.id, approve: true })}
                     >
                       <Check className="h-4 w-4" />
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!unlocked || decideOperator.isPending}
-                      onClick={() => decideOperator.mutate({ code: r.code, approve: false })}
+                      disabled={!unlocked || decideOperator.isPending || !r.expires_at || Date.parse(r.expires_at) <= Date.now()}
+                      aria-label={`Reject request ${r.code}`}
+                      onClick={() => decideOperator.mutate({ id: r.id, approve: false })}
                     >
                       <X className="h-4 w-4" />
                     </Button>

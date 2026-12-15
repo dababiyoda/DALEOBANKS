@@ -84,7 +84,7 @@ async def test_send_dm_respects_live_toggle(monkeypatch: pytest.MonkeyPatch) -> 
 
     result = await client.send_dm("42", "hello")
 
-    assert result is True
+    assert result is False
     assert captured["endpoint"] == "send_dm"
     assert captured["enabled"] is True
     # Default config has LIVE disabled, so the call should be a dry run.
@@ -103,10 +103,10 @@ async def test_send_dm_executes_when_live(monkeypatch: pytest.MonkeyPatch) -> No
 
         def send_direct_message(self, recipient_id: str, text: str):
             self.calls.append((recipient_id, text))
-            return {"ok": True}
+            return {"dm_event_id": "remote-dm-1"}
 
     dummy = DummyClient()
-    client.client = dummy
+    client._transport = dummy
 
     async def fake_execute(
         self,
@@ -144,14 +144,14 @@ async def test_upload_media_supports_video(monkeypatch: pytest.MonkeyPatch, tmp_
         def __init__(self):
             self.categories = []
 
-        def media_upload(self, filename: str, media_category: str):
+        def media_upload(self, filename: str, media_category: str, file=None):
             self.categories.append((filename, media_category))
             response = MagicMock()
             response.media_id_string = "9876543210"
             return response
 
     dummy = DummyClient()
-    client.client = dummy
+    client._transport = dummy
 
     async def fake_execute(
         self,

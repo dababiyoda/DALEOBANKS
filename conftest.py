@@ -10,6 +10,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+# Synthetic test credentials, never production credentials or authentication.
+os.environ["ADMIN_TOKEN"] = "offline-test-admin-token-00000000000000000000"
+os.environ["JWT_SECRET"] = "offline-test-jwt-secret-00000000000000000000"
+
 
 class ExternalNetworkForbidden(BaseException):
     """A test attempted external I/O; do not let retry loops catch and retry it."""

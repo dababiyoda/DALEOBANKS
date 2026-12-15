@@ -8,15 +8,11 @@ Provider modes (env `EMBEDDINGS_PROVIDER`, default ``hash``):
 
 - ``hash``    the existing hashed bag-of-words vectors — deterministic,
               offline, dependency-free. Always available.
-- ``openai``  OpenAI embeddings (env `EMBEDDINGS_MODEL`, default
-              ``text-embedding-3-small``) via a plain synchronous HTTPS
-              call; every failure falls back to ``hash`` for that call, so
-              memory never stops working.
+- ``openai``  Hosted inference is refused until an exact cost-bounded
+              transport is implemented; the hash fallback remains available.
 - ``ollama`` or ``local`` use a loopback /v1/embeddings endpoint and fall back to hash.
 - ``auto``    local when LLM_BASE_URL or OLLAMA_URL is set, else hash. Keys never select billing.
-- ``shadow``  serves ``hash`` (behavior unchanged) while also exercising the
-              OpenAI path and counting outcomes in :attr:`shadow_stats` — a
-              safe observation window before switching.
+- ``shadow``  serves ``hash``; hosted shadow requests are refused too.
 
 Vectors are sparse ``{slot: weight}`` dicts in both representations, each
 tagged with ``{"provider", "model", "dim"}``. Cosine similarity is only
@@ -129,29 +125,19 @@ class EmbeddingService:
             return None
 
     def _openai_embed(self, text: str) -> Optional[Vector]:
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            return None
+        """Billed external inference has no standing authority, even in shadow.
+
+        Until an exact cost-bounded grant transport exists, keep the hash fallback
+        and never send text or credentials to a hosted endpoint.
+        """
+        from services.ledger import get_ledger
         try:
-            payload = json.dumps({"model": self.model, "input": text[:8000]}).encode()
-            request = urllib.request.Request(
-                os.getenv("EMBEDDINGS_URL", "https://api.openai.com/v1/embeddings"),
-                data=payload,
-                method="POST",
-            )
-            request.add_header("Authorization", f"Bearer {api_key}")
-            request.add_header("Content-Type", "application/json")
-            timeout = float(os.getenv("EMBEDDINGS_TIMEOUT", "10"))
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                body = json.load(response)
-            values = body["data"][0]["embedding"]
-            norm = math.sqrt(sum(v * v for v in values))
-            if norm == 0:
-                return None
-            return {i: v / norm for i, v in enumerate(values)}
-        except Exception as exc:
-            logger.error(f"OpenAI embedding call failed: {exc}")
-            return None
+            get_ledger().record("external_transport_blocked", {
+                "transport": "hosted_embeddings", "reason": "cost_scoped_transport_unimplemented",
+            })
+        except Exception:
+            logger.exception("Hosted embedding refusal could not be ledgered")
+        return None
 
 
 _SHARED_SERVICE: Optional[EmbeddingService] = None

@@ -9,6 +9,9 @@ can close a loop before it is ever allowed to touch the world.
 """
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import patch
+from tests.grant_helpers import make_scope, execution_kwargs
 
 from db.models import ValidationResult
 from db.session import get_db_session, init_db
@@ -53,19 +56,23 @@ def _shadow_loop(ledger, capability):
         actions = client.assessment_to_actions(session, assessment, packet, line)
         approval = actions["approval_request"]
         draft_id = actions["landing_page"].id
+        # A preparation recommendation is not a publish approval. Freeze a
+        # complete synthetic act before the synthetic human decision.
+        approval.payload["execution_scope"] = make_scope(draft_id)
 
-        line.handle_command(session, f"YES {approval.code}")
+        line.handle_command(session, f"YES {approval.code}", operator_identity="admin")
 
         grant = capability.mint_from_approval(
             session, approval.id, "publish_post",
             f"publish landing page draft {draft_id}", draft_id,
-            named_targets=["lane-main"], maximum_uses=1,
+            maximum_uses=1,
             metadata={"opportunity_packet_id": packet.id},
         )
 
-        capability.validate_and_consume(
-            session, grant.id, "publish_post", draft_id, target="lane-main",
-        )
+        with patch("services.capability.get_kill_switch", return_value=SimpleNamespace(armed=True)):
+            capability.validate_and_consume(
+                session, grant.id, "publish_post", draft_id, **execution_kwargs(grant),
+            )
         # Event name must start with "executed" so build_episode counts it.
         ledger.record("executed_shadow_action", {
             "opportunity_packet_id": packet.id, "capability_grant_id": grant.id,
@@ -190,7 +197,8 @@ def test_grant_in_the_loop_cannot_reach_past_the_approved_drafts(tmp_path):
             session.add(assessment)
             actions = client.assessment_to_actions(session, assessment, packet, line)
             approval = actions["approval_request"]
-            line.handle_command(session, f"YES {approval.code}")
+            approval.payload["execution_scope"] = make_scope(actions["interview_script"].id)
+            line.handle_command(session, f"YES {approval.code}", operator_identity="admin")
 
             try:
                 capability.mint_from_approval(
