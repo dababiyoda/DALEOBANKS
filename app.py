@@ -43,7 +43,7 @@ from services.ledger import get_kill_switch, get_ledger
 from services.operator_line import get_operator_line, validate_twilio_signature
 from services.idea_refinery import IdeaRefinery
 from services.wealthmachine_client import get_wealthmachine_client
-from services.venture_protocol import validate_assessment_wire, validate_identity_type, LANE_POLICY
+from services.venture_protocol import validate_identity_type, LANE_POLICY
 from services.security import (
     RequestContext,
     get_request_context,
@@ -1119,45 +1119,26 @@ async def receive_assessment(
     payload: Dict[str, Any],
     _: RequestContext = Depends(require_any_role(["admin", "service"])),
 ):
-    """Inbound VentureAssessment push (validated wire contract)."""
+    """Diagnostic-only retired callback; no push payload can enter the corpus.
+
+    The supported HTTP path verifies the signed response in
+    WealthMachineClient.evaluate. JWT admission alone does not authenticate an
+    assessment. A separate signed, durable callback contract would be required
+    before push intake can return; retaining this route does not grant one.
+    """
     try:
-        validate_assessment_wire(payload)
-        with get_db_session() as session:
-            packet = session.query(OpportunityPacket).filter(
-                lambda p: p.id == payload["opportunity_packet_id"]
-            ).first()
-            if packet is None:
-                raise HTTPException(status_code=404, detail="Unknown opportunity_packet_id")
-            assessment = VentureAssessment(
-                opportunity_packet_id=payload["opportunity_packet_id"],
-                go_no_go=payload["go_no_go"],
-                opportunity_score=float(payload.get("opportunity_score") or 0.0),
-                risk_level=str(payload.get("risk_level") or "medium"),
-                legal_readiness=str(payload.get("legal_readiness") or "unreviewed"),
-                pricing_hypothesis=str(payload.get("pricing_hypothesis") or ""),
-                validation_plan=list(payload.get("validation_plan") or []),
-                recommended_next_action=str(payload.get("recommended_next_action") or ""),
-                requires_human_approval=True,
-                reasons=list(payload.get("reasons") or []),
-                cases=list(payload.get("cases") or []),
-            )
-            session.add(assessment)
-            packet.status = "assessed"
-            actions = get_wealthmachine_client().assessment_to_actions(
-                session, assessment, packet, get_operator_line()
-            )
-        get_ledger().record("venture_assessment", {
-            "packet_id": packet.id, "go_no_go": assessment.go_no_go, "mode": "push",
+        get_ledger().record("bridge_callback_rejected", {
+            "route": "/api/wealthmachine/assessments/receive",
+            "reason": "unsupported_push_transport",
         })
-        return {"success": True, "assessment_id": assessment.id,
-                "approval_request_id": actions["approval_request"].id}
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        logger.error(f"Assessment receive error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Unable to record rejected assessment callback")
+        raise HTTPException(status_code=503, detail="Rejection receipt unavailable")
+    raise HTTPException(status_code=410, detail={
+        "code": "assessment_push_disabled",
+        "reason": "Push assessment intake has no supported signed transport contract",
+        "supported_path": "Approved packet evaluation with a verified signed HTTP response",
+    })
 
 
 @app.get("/api/assessments")

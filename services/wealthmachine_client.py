@@ -26,12 +26,9 @@ from typing import Any, Dict, Optional
 from db.models import ApprovalRequest, MediaAssetDraft, OpportunityPacket, VentureAssessment
 from services.bridge_security import (
     BridgeSecurityError,
-    NonceCache,
-    build_headers,
-    signing_key,
-    verify_headers,
     body_digest,
 )
+from services.bridge_http import build_http_headers, verify_http_headers
 from adapters.contract_validation import strict_json
 from events.bridge_state import BridgeState
 from services.ledger import DecisionLedger, get_ledger
@@ -98,7 +95,12 @@ class WealthMachineClient:
     # ------------------------------------------------------------------ #
     def evaluate(self, packet: OpportunityPacket) -> VentureAssessment:
         if self.mode == "http":
-            assessment = self._evaluate_http(packet)
+            try:
+                assessment = self._evaluate_http(packet)
+            except Exception as exc:
+                self.ledger.record("bridge_request_rejected", {"packet_id": packet.id,
+                    "trace_id": packet.id, "error_type": type(exc).__name__})
+                raise
         else:
             assessment = self._evaluate_mock(packet)
         self.ledger.record("venture_assessment", {
@@ -115,7 +117,7 @@ class WealthMachineClient:
         parsed = urlparse(self.url)
         if (os.getenv('UNIIMENTE_BRIDGE_MODE') != 'synthetic-localhost'
                 or parsed.scheme != 'http' or parsed.hostname not in ('localhost', '127.0.0.1', '::1')
-                or parsed.username or parsed.password):
+                or parsed.username or parsed.password or parsed.query or parsed.fragment):
             raise BridgeSecurityError('live Kernel-mediated adapter not configured; direct organ bypass refused')
 
         if _time.time() < self._circuit_open_until:
@@ -134,8 +136,9 @@ class WealthMachineClient:
         # Signed transport: identity, timestamp, nonce, idempotency key.
         # The packet id doubles as the idempotency key — resending the same
         # packet must not run the engine twice.
-        headers.update(build_headers(
-            body, identity="daleobanks", schema_version=SCHEMA_VERSION,
+        request_path = parsed.path.rstrip("/") + "/api/opportunities/intake"
+        headers.update(build_http_headers(
+            body, method="POST", path=request_path, identity="daleobanks", schema_version=SCHEMA_VERSION,
             idempotency_key=packet.id, trace_id=packet.id,
             recipient='wealthmachine', operation='opportunity.evaluate',
         ))
@@ -145,28 +148,52 @@ class WealthMachineClient:
         )
         timeout = float(os.getenv("WEALTHMACHINE_TIMEOUT", "20"))
         state = self._durable_state()  # configuration/history admission before any dispatch
+        if self.ledger.verify_chain()[0] is not True:
+            raise BridgeSecurityError("decision ledger integrity failure; no bridge dispatch")
+        receipt = {"packet_id": packet.id, "trace_id": packet.id,
+                   "body_sha256": body_digest(body), "path": request_path,
+                   "method": "POST", "mode": "synthetic-localhost"}
+        self.ledger.record("bridge_request_prepared", receipt)
+        self.ledger.record("bridge_signature_created", receipt)
         try:
-            with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as response:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open(request, timeout=timeout) as response:
                 raw = response.read()
-                response_headers = dict(response.headers.items())
-        except Exception:
+                header_items = list(response.headers.items())
+                response_headers = dict(header_items)
+                response_status = str(getattr(response, "status", "unknown"))
+        except Exception as exc:
+            self.ledger.record("bridge_transport_failure", {**receipt, "error_type": type(exc).__name__,
+                "outcome": "unknown; retry only with same logical key and fresh nonce"})
             self._record_failure()
             raise
         try:
-            transport = verify_headers(response_headers, raw,
+            signed_names = [name.lower() for name, _ in header_items if name.lower().startswith("x-")]
+            if len(signed_names) != len(set(signed_names)):
+                raise BridgeSecurityError("ambiguous duplicate response header")
+            if response_status != "200":
+                raise BridgeSecurityError("unexpected HTTP assessment status")
+            transport = verify_http_headers(response_headers, raw, method="POST", path=request_path,
+                expected_trace=packet.id,
                 nonce_cache=state, expected_sender='wealthmachine',
                 expected_recipient='daleobanks', expected_operation='opportunity.evaluate',
                 request_digest=body_digest(body), direction='response', status='200')
             if transport['idempotency_key'] != packet.id or transport['schema_version'] != SCHEMA_VERSION:
                 raise BridgeSecurityError('response logical key or version mismatch')
+            self.ledger.record("bridge_response_authenticated", {**receipt,
+                "response_sha256": body_digest(raw)})
             payload = strict_json(raw)
             validate_assessment_wire(payload)
             if (payload['opportunity_packet_id'] != packet.id
                     or payload['schema_version'] != SCHEMA_VERSION):
                 raise BridgeSecurityError('response refers to another packet/version')
-        except (BridgeSecurityError, ValueError):
+        except (BridgeSecurityError, ValueError) as exc:
+            event = "bridge_response_signature_rejected" if isinstance(exc, BridgeSecurityError) else "bridge_contract_rejected"
+            self.ledger.record(event, {**receipt, "response_sha256": body_digest(raw),
+                "error_type": type(exc).__name__})
             self._record_failure()
             raise
+        self.ledger.record("bridge_assessment_received", {**receipt,
+            "assessment_id": payload["id"], "response_sha256": body_digest(raw)})
         self._consecutive_failures = 0
         return VentureAssessment(
             id=payload['id'],

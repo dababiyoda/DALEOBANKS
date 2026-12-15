@@ -20,7 +20,7 @@ from services.wealthmachine_client import CircuitOpenError, WealthMachineClient
 
 from tests.bridge_fixtures import bridge_configuration, Response, assessment_wire, intercept
 
-KEY = "synthetic-shared-bridge-key"
+KEY = "synthetic-shared-bridge-key-not-for-production-2026"
 
 
 class _FakeResponse:

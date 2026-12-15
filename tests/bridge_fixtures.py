@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from services.bridge_security import build_headers, body_digest
+from services.bridge_security import body_digest
+from services.bridge_http import build_http_headers
 from services.venture_protocol import packet_to_wire
 
-KEY = 'synthetic-shared-bridge-key'
+KEY = 'synthetic-shared-bridge-key-not-for-production-2026'
 
 
 @pytest.fixture(autouse=True)
@@ -34,9 +35,11 @@ def assessment_wire(packet, **overrides):
 
 class Response:
     def __init__(self, packet, payload=None):
+        self.status = 200
         self._raw = json.dumps(payload or assessment_wire(packet)).encode()
         request_body = json.dumps(packet_to_wire(packet)).encode()
-        self.headers = build_headers(self._raw, identity='wealthmachine', schema_version='1.1',
+        self.headers = build_http_headers(self._raw, method="POST", path="/api/opportunities/intake",
+            trace_id=packet.id, identity='wealthmachine', schema_version='1.1',
             recipient='daleobanks', direction='response', status='200',
             idempotency_key=packet.id, request_digest=body_digest(request_body))
     def read(self): return self._raw
