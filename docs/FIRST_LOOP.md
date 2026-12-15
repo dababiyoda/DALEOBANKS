@@ -93,6 +93,26 @@ Verified on 2026-10-14: the repository has no payment, deploy or fulfilment
 module. `stripe` appears only as a conversion-source label in
 `tests/test_revenue.py`.
 
+### Complete outbound inventory (whole organ, enforced)
+
+`tests/test_no_side_effect_bypass.py` fails the build if any module outside this
+list imports a network client, if any platform write is called outside the
+governed seams, or if an allowlisted entry goes stale.
+
+| Module | Reaches | Control |
+| --- | --- | --- |
+| `services/x_client.py` | X | Posts go through the publish seam. Likes, reposts, follows and DMs need a `write.<family>` grant |
+| `services/linkedin_client.py`, `services/mastodon_client.py` | Nothing yet (dry run) | Would go through the same publish seam |
+| `services/operator_notifications.py` | SMS to `OPERATOR_PHONE` only | Recipient fixed by configuration; callers pass only the body |
+| `services/llm_adapter.py`, `services/embeddings.py`, `services/model_settings.py` | Local model server | Loopback-only URL; redirects refused |
+| `services/wealthmachine_client.py` | WealthMachine organ | Signed transport; synthetic localhost only |
+
+**Ambiguous outcomes.** Once a grant is spent, a provider failure or a missing
+platform receipt is ledgered as `publish_unconfirmed` or `write_unconfirmed` and
+reported as failure, never as success or as an ordinary dry run. The spent grant
+prevents a blind retry. A human checks the platform before minting a new grant
+(`tests/test_unconfirmed_consequences.py`).
+
 ### The bypass rule
 
 Any way to perform one of these five actions without passing through the kernel

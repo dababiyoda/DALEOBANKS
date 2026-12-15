@@ -100,3 +100,55 @@ def test_every_x_write_endpoint_is_governed_or_inside_the_publish_seam():
                 writes.add(n.value.value)
     inside_publish_seam = {"create_tweet", "upload_media"}
     assert writes - inside_publish_seam == set(GOVERNED_WRITE_FAMILIES)
+
+
+# Every module allowed to open a network client, and why. A new module that
+# imports one fails the build until it is routed through a gate or listed
+# here with its reason: the side-effect inventory stays complete.
+NETWORK_MODULES = {
+    "services/x_client.py": "X transport; every write gated (publish seam or write.<family> grant)",
+    "services/llm_adapter.py": "local model chat; loopback-only base URL enforced in model_settings",
+    "services/model_settings.py": "loopback opener; refuses non-loopback URLs and redirects",
+    "services/embeddings.py": "local embeddings via the loopback opener",
+    "services/wealthmachine_client.py": "signed internal organ bridge; synthetic-localhost only",
+    "services/operator_notifications.py": "SMS to the operator's own number only (OPERATOR_PHONE)",
+    "conftest.py": "test harness: blocks sockets, opens none",
+}
+NETWORK_IMPORTS = ("urllib.request", "httpx", "requests", "aiohttp", "smtplib", "socket",
+                   "tweepy", "http.client", "openai", "twilio", "websockets", "stripe")
+
+
+def _network_importers():
+    found = set()
+    for path in ROOT.rglob("*.py"):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith(("tests/", "node_modules/", "client/", ".")):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=rel)):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            if any(n == m or n.startswith(m + ".") for n in names for m in NETWORK_IMPORTS):
+                found.add(rel)
+    return found
+
+
+def test_every_network_client_import_is_inventoried():
+    unexpected = _network_importers() - set(NETWORK_MODULES)
+    assert not unexpected, (
+        "new module opens a network client outside the side-effect inventory; "
+        f"gate it or list it in NETWORK_MODULES with its reason: {sorted(unexpected)}"
+    )
+    stale = set(NETWORK_MODULES) - _network_importers()
+    assert not stale, f"inventoried modules no longer open a network client: {sorted(stale)}"
+
+
+def test_operator_sms_only_reaches_the_operator():
+    source = (ROOT / "services/operator_notifications.py").read_text(encoding="utf-8")
+    # The recipient is fixed by configuration, never by a caller argument.
+    assert '"To": os.getenv("OPERATOR_PHONE", "")' in source
+    tree = ast.parse(source)
+    send = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "send_sms")
+    assert [a.arg for a in send.args.args] == ["body"]

@@ -260,6 +260,9 @@ class XClient:
                     "content_sha256": content_sha256(gov.get("content", "")) if gov.get("content") else "",
                 })
                 return GATED
+            governed_grant = decision.grant_id
+        else:
+            governed_grant = ""
 
         attempt = 0
         while attempt < self.max_write_attempts:
@@ -292,10 +295,28 @@ class XClient:
                 # Any other failure: log and abort
                 logger.error(f"Failed to perform {endpoint}: {e}")
                 self._record_failure(endpoint)
+                if governed_grant:
+                    return self._unconfirmed(endpoint, governed_grant, governance,
+                                             f"provider_error: {type(e).__name__}")
                 return default_result
         # Exceeded retries
         logger.error(f"Exceeded max retries for {endpoint}")
+        if governed_grant:
+            return self._unconfirmed(endpoint, governed_grant, governance, "retries_exhausted")
         return default_result
+
+    def _unconfirmed(self, endpoint: str, grant_id: str, governance, reason: str):
+        """An authorized write failed after its grant was spent. The platform
+        may or may not have acted, so it is neither success nor a dry run:
+        ledger it for reconciliation and report failure."""
+        from services.ledger import get_ledger
+
+        get_ledger().record("write_unconfirmed", {
+            "family": endpoint, "resource": (governance or {}).get("resource", ""),
+            "capability_grant_id": grant_id, "reason": reason,
+            "reconcile": "check the platform before minting a new grant",
+        })
+        return GATED
     
     async def create_tweet(
         self,

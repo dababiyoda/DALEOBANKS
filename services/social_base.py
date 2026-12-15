@@ -104,14 +104,31 @@ class BaseSocialClient:
             else:
                 result = None
         if result is None:
-            result = await self._publish_impl(
-                content=content,
-                kind=kind,
-                in_reply_to=in_reply_to,
-                quote_to=quote_to,
-                intensity=intensity,
-                metadata=metadata,
-            )
+            # Authority was granted and a use spent. From here the platform may
+            # act even if we never hear back, so a failure is not a dry run:
+            # it is an unconfirmed consequence that a human must reconcile
+            # before re-minting. Never retried blindly.
+            try:
+                result = await self._publish_impl(
+                    content=content,
+                    kind=kind,
+                    in_reply_to=in_reply_to,
+                    quote_to=quote_to,
+                    intensity=intensity,
+                    metadata=metadata,
+                )
+            except Exception as exc:
+                self._record_unconfirmed(ledger, kind, decision.grant_id, content,
+                                         f"provider_error: {type(exc).__name__}")
+                raise
+            if result.dry_run:
+                self._record_unconfirmed(ledger, kind, decision.grant_id, content,
+                                         "no_platform_receipt")
+                result = SocialPostResult(
+                    platform=result.platform, post_id=result.post_id, dry_run=True,
+                    meta={**(result.meta or {}), "unconfirmed": True,
+                          "capability_grant_id": decision.grant_id},
+                )
 
         ledger.record(
             "publish_result",
@@ -123,6 +140,16 @@ class BaseSocialClient:
             },
         )
         return result
+
+    def _record_unconfirmed(self, ledger, kind: str, grant_id: str, content: str,
+                            reason: str) -> None:
+        from services.publish_authority import content_sha256
+
+        ledger.record("publish_unconfirmed", {
+            "platform": self.platform, "kind": kind, "capability_grant_id": grant_id,
+            "content_sha256": content_sha256(content), "reason": reason,
+            "reconcile": "check the platform for this text before minting a new grant",
+        })
 
     async def _publish_impl(
         self,
