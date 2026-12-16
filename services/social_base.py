@@ -72,15 +72,22 @@ class BaseSocialClient:
             except Exception:
                 logger.exception("Publication safety disarm receipt unavailable")
 
+        from services.kernel_correlation import kernel_correlation
+        # One attempt identity joins this call's attempt, refusal, unknown outcome and result entries, so a
+        # separate observer can match them to each other and to the Kernel receipt that asked for the publish.
+        # The Kernel references are recorded, never trusted (services.kernel_correlation).
+        attempt = {"attempt_id": str(uuid.uuid4()), "content_sha256": content_sha256(content),
+                   "capability_grant_id": meta.get("capability_grant_id", ""), **kernel_correlation(meta)}
         try:
             ledger.record("publish_attempt", {"platform": self.platform, "kind": kind,
-                          "live": self.live, "chars": len(content)})
+                          "live": self.live, "chars": len(content), **attempt})
         except Exception:
             logger.exception("Publication attempt ledger unavailable")
             disarm("publication_attempt_receipt_unavailable")
             return await self._dry_run(kind=kind, metadata=metadata)
         result = None
         reason = ""
+        outcome_unknown = False
         if self.enabled is not True or self.live is not True or get_config().LIVE is not True or get_kill_switch().armed is not True:
             reason = "disarmed_or_disabled"
         elif self.supports_live is not True:
@@ -99,8 +106,7 @@ class BaseSocialClient:
         if reason:
             try:
                 ledger.record("publish_gated", {"platform": self.platform, "kind": kind,
-                              "reason": reason, "capability_grant_id": meta.get("capability_grant_id", ""),
-                              "content_sha256": content_sha256(content)})
+                              "reason": reason, **attempt})
             except Exception:
                 logger.exception("Publication refusal receipt unavailable")
                 disarm("publication_refusal_receipt_unavailable")
@@ -111,17 +117,25 @@ class BaseSocialClient:
                     in_reply_to=in_reply_to, quote_to=quote_to, intensity=intensity, metadata=metadata)
             except Exception:
                 logger.exception("Publication outcome unknown")
+                outcome_unknown = True
                 disarm("publication_outcome_unknown")
                 try:
                     ledger.record("external_execution_result", {"outcome": "unknown",
-                                  "capability_grant_id": meta.get("capability_grant_id", ""),
-                                  "trace_id": meta.get("trace_id", ""), "platform": self.platform})
+                                  "trace_id": meta.get("trace_id", ""), "platform": self.platform, **attempt})
                 except Exception:
                     logger.exception("Publication unknown-outcome receipt unavailable")
                 result = await self._dry_run(kind=kind, metadata={**meta, "outcome": "unknown"})
         try:
+            # What the provider gave back is an acknowledgment at most: an identifier, never proof that the
+            # post exists or was seen. No platform read-back runs here, so nothing is recorded as verified.
             ledger.record("publish_result", {"platform": result.platform, "kind": kind,
-                          "post_id": result.post_id, "dry_run": result.dry_run})
+                          "post_id": result.post_id, "dry_run": result.dry_run,
+                          "acknowledgment": ("unknown_outcome" if outcome_unknown else "none_dry_run"
+                                             if result.dry_run else "provider_identifier"),
+                          "publication_verified": False,
+                          # joined to its attempt by attempt_id; the grant reference stays on the attempt, so a
+                          # DecisionEpisode does not count this result as a second executed action
+                          **{k: v for k, v in attempt.items() if k != "capability_grant_id"}})
         except Exception:
             logger.exception("Publication result receipt unavailable")
             disarm("publication_result_receipt_unavailable")
