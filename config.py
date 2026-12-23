@@ -173,7 +173,9 @@ def _build_config() -> Config:
 
         # Operation Mode
         GOAL_MODE=os.getenv("GOAL_MODE", "IMPACT"),
-        LIVE=os.getenv("LIVE", "false").lower() == "true",
+        # Every process starts disarmed. An inherited environment variable
+        # cannot revive authority after a crash or safety failure.
+        LIVE=False,
         QUIET_HOURS_ET=quiet_hours,
 
         # Network safety

@@ -12,8 +12,6 @@ import base64
 import hashlib
 import hmac
 import os
-import urllib.parse
-import urllib.request
 from typing import Dict
 
 from services.logging_utils import get_logger
@@ -29,27 +27,21 @@ def sms_configured() -> bool:
 
 
 def send_sms(body: str) -> bool:
-    """Send one SMS to the operator. Returns False (never raises) on failure."""
-    sid = os.getenv("TWILIO_ACCOUNT_SID", "")
-    token = os.getenv("TWILIO_AUTH_TOKEN", "")
+    """No standing SMS authority or billing. Prepare in the dashboard instead.
+
+    Exact payload, account, recipient and worst-case provider cost require a
+    dedicated approved transport. That implementation is intentionally absent.
+    Configured Twilio credentials do not authorize an external notification.
+    """
+    from services.ledger import get_ledger
     try:
-        data = urllib.parse.urlencode({
-            "To": os.getenv("OPERATOR_PHONE", ""),
-            "From": os.getenv("TWILIO_FROM", ""),
-            "Body": body[:1500],
-        }).encode()
-        req = urllib.request.Request(
-            f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
-            data=data,
-            method="POST",
-        )
-        auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
-        req.add_header("Authorization", f"Basic {auth}")
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return 200 <= resp.status < 300
-    except Exception as exc:
-        logger.error(f"Operator SMS send failed: {exc}")
-        return False
+        get_ledger().record("external_transport_blocked", {
+            "transport": "twilio_sms", "reason": "cost_scoped_transport_unimplemented",
+            "payload_sha256": hashlib.sha256(body.encode()).hexdigest(),
+        })
+    except Exception:
+        logger.exception("SMS refusal could not be ledgered")
+    return False
 
 
 def validate_twilio_signature(url: str, params: Dict[str, str], signature: str) -> bool:

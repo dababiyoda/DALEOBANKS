@@ -1,0 +1,42 @@
+{
+  "status": "NOT_MINTED",
+  "approval_request_id": "9dd75931-fe09-5349-b29f-ef21f454633c",
+  "approval_code": "ES01",
+  "operator": "Alfonso Lopez",
+  "uses_consumed": 0,
+  "scope_template": {
+    "action_type": "publish_post",
+    "resource_type": "media_draft",
+    "resource": "b2b0c894-d5ba-5ae3-8c1f-93729500de23",
+    "platform": "x",
+    "account_lane_id": null,
+    "account_id": null,
+    "target": null,
+    "payload_sha256": "34c9b81c0cea5bb6623a1c611b35dc4d5206043fe8781d81e72d1a98514b61ff",
+    "maximum_uses": 1,
+    "max_cost": 0.0,
+    "currency": "USD",
+    "valid_from": null,
+    "expires_at": null,
+    "trace_id": "74d2ed98-5e9c-587b-9bf4-b48fc9da2636"
+  },
+  "cost_attestation": null,
+  "cost_attestation_template": {
+    "schema_version": "provider-cost.v1",
+    "platform": "x",
+    "action_type": "publish_post",
+    "account_id": null,
+    "currency": "USD",
+    "incremental_cost_ceiling": 0.0,
+    "pricing_reference": null,
+    "valid_until": null
+  },
+  "blocking_prerequisites": [
+    "Existing authentic account ownership and numeric X account ID unverified",
+    "Existing registered account-lane ID not designated",
+    "Exact UTC one-use execution window not selected",
+    "Live adapter readiness not verified",
+    "Exact human cost attestation and verified zero incremental pricing reference missing"
+  ],
+  "instruction": "Null fields are deliberate rejection conditions. Freeze the complete actual scope, refresh the pending request, then obtain a fresh exact human decision. Never mint from this artifact."
+}

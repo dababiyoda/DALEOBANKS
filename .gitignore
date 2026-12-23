@@ -26,3 +26,4 @@ data/world_model.jsonl
 data/evidence_library.jsonl
 data/raw_vault.jsonl
 self_model_card.md
+data/*.jsonl.lock

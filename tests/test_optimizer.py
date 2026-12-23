@@ -400,30 +400,20 @@ class TestExperimentsService:
         assert performance["post_type"]["thread"]["count"] == 1
         assert performance["post_type"]["reply"]["count"] == 1
 
-    @patch('services.experiments.get_db_session')
-    def test_reward_updates(self, mock_db_session):
-        """Test updating rewards when tweet metrics become available"""
-        mock_session = MagicMock()
-        mock_db_session.return_value.__enter__.return_value = mock_session
-        
-        # Mock pending arms logs
-        pending_log = MagicMock()
-        pending_log.tweet_id = "12345"
-        pending_log.reward_j = None
-        
-        mock_session.query.return_value.filter.return_value.all.return_value = [pending_log]
-        
-        # Mock corresponding tweet with J-score
-        mock_tweet = MagicMock()
-        mock_tweet.j_score = 0.75
-        mock_session.query.return_value.filter.return_value.first.return_value = mock_tweet
-        
-        # Update rewards
-        self.experiments.update_arm_rewards(mock_session)
-        
-        # Verify reward was updated
-        assert pending_log.reward_j == 0.75
-        mock_session.commit.assert_called_once()
+    def test_reward_updates(self):
+        """Only a linked observed result promotes a tweet's reward."""
+        from evidence_helpers import attested_result
+        init_db()
+        with get_db_session() as session:
+            log = ArmsLog(tweet_id="12345", reward_j=None)
+            session.add(log)
+            session.add(Tweet(id="12345", text="offline fixture", kind="post", j_score=0.75))
+            session.commit()
+            self.experiments.update_arm_rewards(session)
+            assert log.reward_j is None
+            attested_result(session, tier="payment", quality=1.0, metadata={"tweet_id": "12345"})
+            self.experiments.update_arm_rewards(session)
+            assert log.reward_j == 0.75
 
 if __name__ == "__main__":
     pytest.main([__file__])

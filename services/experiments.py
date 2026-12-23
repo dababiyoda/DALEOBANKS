@@ -111,8 +111,11 @@ class ExperimentsService:
                 )
                 
                 if tweet and tweet.j_score is not None:
-                    log.reward_j = tweet.j_score
-                    updated_count += 1
+                    from services.evidence_policy import learning_reward
+                    observed = learning_reward(session, base_j=tweet.j_score, tweet_id=tweet.id)
+                    if observed["observed"]:
+                        log.reward_j = observed["reward"]
+                        updated_count += 1
             
             if updated_count > 0:
                 session.commit()
@@ -148,8 +151,10 @@ class ExperimentsService:
             "intensity": {},
         }
 
+        from services.evidence_policy import learning_reward
         for log in logs:
-            reward = log.reward_j
+            observed = learning_reward(session, base_j=log.reward_j, tweet_id=log.tweet_id or "")
+            reward = min(log.reward_j, observed["reward"]) if observed["observed"] else 0.0
 
             # Post type performance
             if log.post_type:

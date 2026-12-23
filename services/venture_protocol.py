@@ -177,19 +177,43 @@ def packet_to_wire(packet: Any) -> Dict[str, Any]:
     payload = asdict(packet)
     payload["schema_version"] = SCHEMA_VERSION
     payload["created_at"] = packet.created_at.isoformat()
+    from adapters.contract_validation import validate_contract
+    validate_contract(payload, 'wire-opportunity-packet')
     return payload
 
 
+# Local provenance. The Kernel's wire contract is closed (no additional
+# properties), and a sender's own claim about its provenance proves nothing to
+# the receiver, so these never cross the bridge.
+_LOCAL_PROVENANCE_FIELDS = ("execution_class", "evidence_class", "external_execution")
+
+
 def assessment_to_wire(assessment: Any) -> Dict[str, Any]:
+    """The Kernel wire contract, exactly. For anything a person or dashboard
+    reads, use ``assessment_to_view``: it keeps the simulation labels."""
     payload = asdict(assessment)
+    for field in _LOCAL_PROVENANCE_FIELDS:
+        payload.pop(field, None)
     payload["schema_version"] = SCHEMA_VERSION
     payload["created_at"] = assessment.created_at.isoformat()
     return payload
 
 
+def assessment_to_view(assessment: Any) -> Dict[str, Any]:
+    """Wire payload plus the provenance a reader needs to tell a mock verdict
+    from a real one."""
+    provenance = assessment_provenance(assessment)
+    return {
+        **assessment_to_wire(assessment),
+        **{field: provenance[field] for field in _LOCAL_PROVENANCE_FIELDS},
+    }
+
+
 def validate_assessment_wire(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Validate an inbound VentureAssessment payload. Raises ValueError on a
     contract violation — inbound wire data is untrusted input."""
+    from adapters.contract_validation import validate_contract
+    validate_contract(payload, 'wire-venture-assessment')
     if not isinstance(payload, dict):
         raise ValueError("assessment payload must be an object")
     go_no_go = payload.get("go_no_go")
@@ -223,7 +247,8 @@ __all__ = [
     "SCHEMA_VERSION", "ALLOWED_SIGNAL_TYPES", "ALLOWED_GO_NO_GO",
     "ALLOWED_RESULT_CLASSIFICATIONS", "ALLOWED_EVIDENCE_TIERS",
     "ALLOWED_IDENTITY_TYPES", "FORBIDDEN_IDENTITY_TYPES", "LANE_POLICY",
-    "packet_to_wire", "assessment_to_wire", "validate_assessment_wire",
+    "packet_to_wire", "assessment_to_wire", "assessment_to_view",
+    "validate_assessment_wire",
     "validate_identity_type",
     "EXECUTION_CLASS_SIMULATION", "EXECUTION_CLASS_WMI_HTTP_AUTHENTICATED",
     "EXECUTION_CLASS_HTTP_UNVERIFIED", "EXECUTION_CLASS_INBOUND_CONTRACT",

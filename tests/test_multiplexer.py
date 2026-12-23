@@ -66,12 +66,16 @@ class MediaStubXClient:
 
 
 @pytest.mark.asyncio
-async def test_multiplexer_uploads_media_before_post(monkeypatch):
+async def test_multiplexer_refuses_implicit_media_upload_batch(monkeypatch):
     config = get_config()
     previous_live = config.LIVE
     config.LIVE = True
 
     x_client = MediaStubXClient()
+    from db.session import init_db
+    from tests.grant_helpers import mint_publish_grant
+    init_db()
+    grant = mint_publish_grant("x", "Testing media upload", draft_id="draft-media")
 
     multiplexer = SocialMultiplexer(
         config=config,
@@ -81,6 +85,8 @@ async def test_multiplexer_uploads_media_before_post(monkeypatch):
     metadata = {
         "media": [{"path": "sample.png", "type": "image"}],
         "idempotency_key": "abc123",
+        "capability_grant_id": grant.id,
+        "draft_id": "draft-media",
     }
 
     results = await multiplexer.publish(
@@ -91,7 +97,7 @@ async def test_multiplexer_uploads_media_before_post(monkeypatch):
 
     config.LIVE = previous_live
 
-    assert x_client.uploads == [("sample.png", "image")]
-    assert x_client.tweets[0]["media_ids"] == ["media123"]
-    assert results["x"].dry_run is False
-    assert results["x"].post_id == "tweet456"
+    assert x_client.uploads == []
+    assert x_client.tweets == []
+    assert results["x"].dry_run is True
+    assert grant.uses_consumed == 0
