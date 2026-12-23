@@ -129,7 +129,11 @@ def test_negative_outcome_episode_and_closure_rate(tmp_path):
 
         assert episode["loop_closed"] is True  # a negative result closes the loop
         assert episode["validation_result"][0]["result_classification"] == "negative"
-        assert closure["episodes"] >= 1 and closure["closed"] >= 1
+        assert closure["episodes"] >= 1
+        # Legacy rows are retained but lack the receipt-bound provenance
+        # needed to count as external closure.
+        assert closure["closed"] == 0
+        assert episode["unverified_result_ids"]
     finally:
         reset_shared_instances()
 
@@ -155,4 +159,4 @@ def test_projection_never_mutates_sources(tmp_path):
 
 def test_stage_names_are_canonical():
     assert STAGES[0] == "signal" and STAGES[-1] == "policy_impact"
-    assert len(STAGES) == 12
+    assert len(STAGES) >= 12

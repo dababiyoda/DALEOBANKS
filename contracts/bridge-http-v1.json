@@ -1,0 +1,11 @@
+{
+  "http_protocol": "daleobanks-wmi-http/1",
+  "signature_version": "hmac-sha256/1",
+  "core_transport": "2",
+  "wire_schemas": [
+    "1.0",
+    "1.1"
+  ],
+  "kernel_boundary_pin": "4999acff1a69502c05af455fbccfca380cad18ee",
+  "implementation_sha256": "1af18be5d638b186fd3de123752c6555d03ccdf195a280c2c84d499b47b4ec6c"
+}

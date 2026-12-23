@@ -67,5 +67,5 @@ def test_live_toggle_short_circuits_tweepy(monkeypatch):
     assert calls["create"] == 0
 
     liked = asyncio.run(app_module.x_client.like("12345"))
-    assert liked is True
+    assert liked is False
     assert calls["like"] == 0

@@ -33,20 +33,15 @@ def test_request_approval_creates_pending_and_ledgers(tmp_path):
     assert prompts[-1]["payload"]["sms_sent"] is False  # no Twilio configured
 
 
-def test_bare_yes_approves_a_single_pending_p1(tmp_path):
+def test_bare_yes_never_approves_even_a_single_p1(tmp_path):
     init_db()
     line = _line(tmp_path)
     with get_db_session() as session:
-        request = line.request_approval(
-            session, kind="instinct", summary="Ship it?", priority="P1"
-        )
-        result = line.handle_command(session, "YES", via="sms")
-        assert result["ok"] is True
-        assert result["request_id"] == request.id
-        assert session.query(ApprovalRequest).first().status == "approved"
-        # YES covers only that request — nothing remains approved-in-advance.
-        again = line.handle_command(session, "YES", via="sms")
-        assert again["ok"] is False
+        request = line.request_approval(session, kind="instinct", summary="Ship it?", priority="P1")
+        result = line.handle_command(session, "YES", via="sms", operator_identity="admin")
+        assert result["ok"] is False
+        assert request.status == "pending"
+        assert line.handle_command(session, f"YES {request.code}", operator_identity="admin")["ok"]
 
 
 def test_bare_yes_rejected_for_p2_code_required(tmp_path):
@@ -56,12 +51,12 @@ def test_bare_yes_rejected_for_p2_code_required(tmp_path):
         request = line.request_approval(session, kind="publish", summary="Ship it?")
         assert request.priority == "P2"
 
-        bare = line.handle_command(session, "YES", via="sms")
+        bare = line.handle_command(session, "YES", via="sms", operator_identity="admin")
         assert bare["ok"] is False
         assert request.code in bare["reply"]  # tells the operator the code
         assert session.query(ApprovalRequest).first().status == "pending"
 
-        coded = line.handle_command(session, f"YES {request.code}", via="sms")
+        coded = line.handle_command(session, f"YES {request.code}", via="sms", operator_identity="admin")
         assert coded["ok"] is True
         assert session.query(ApprovalRequest).first().status == "approved"
 
@@ -71,7 +66,7 @@ def test_yes_by_code_is_case_insensitive(tmp_path):
     line = _line(tmp_path)
     with get_db_session() as session:
         request = line.request_approval(session, kind="publish", summary="Ship?")
-        result = line.handle_command(session, f"yes {request.code.lower()}")
+        result = line.handle_command(session, f"yes {request.code.lower()}", operator_identity="admin")
         assert result["ok"] is True
 
 
@@ -81,19 +76,19 @@ def test_bare_yes_refuses_when_ambiguous(tmp_path):
     with get_db_session() as session:
         line.request_approval(session, kind="publish", summary="First?")
         line.request_approval(session, kind="publish", summary="Second?")
-        result = line.handle_command(session, "YES")
+        result = line.handle_command(session, "YES", operator_identity="admin")
         assert result["ok"] is False
         statuses = {r.status for r in session.query(ApprovalRequest).all()}
         assert statuses == {"pending"}  # ambiguity approves nothing
 
 
-def test_yes_with_id_prefix_targets_exactly_one(tmp_path):
+def test_yes_with_full_id_targets_exactly_one(tmp_path):
     init_db()
     line = _line(tmp_path)
     with get_db_session() as session:
         first = line.request_approval(session, kind="publish", summary="First?")
         second = line.request_approval(session, kind="publish", summary="Second?")
-        result = line.handle_command(session, f"YES {first.id[:8]}")
+        result = line.handle_command(session, f"YES {first.id}", operator_identity="admin")
         assert result["ok"] is True
 
         by_id = {r.id: r.status for r in session.query(ApprovalRequest).all()}
@@ -106,15 +101,15 @@ def test_no_and_hold_and_edit(tmp_path):
     line = _line(tmp_path)
     with get_db_session() as session:
         request = line.request_approval(session, kind="publish", summary="Ship?")
-        line.handle_command(session, f"HOLD {request.id[:8]}")
+        line.handle_command(session, f"HOLD {request.id}", operator_identity="admin")
         assert session.query(ApprovalRequest).first().status == "held"
 
         # Held requests can still be decided by id.
-        line.handle_command(session, f"NO {request.id[:8]}")
+        line.handle_command(session, f"NO {request.id}", operator_identity="admin")
         assert session.query(ApprovalRequest).first().status == "rejected"
 
         second = line.request_approval(session, kind="publish", summary="Other?")
-        result = line.handle_command(session, "EDIT Use this wording instead")
+        result = line.handle_command(session, f"EDIT {second.code} Use this wording instead", operator_identity="admin")
         assert result["ok"] is True
         stored = [r for r in session.query(ApprovalRequest).all() if r.id == second.id][0]
         assert stored.status == "edited"
@@ -127,7 +122,7 @@ def test_freeze_disarms_outbound_immediately(tmp_path):
     update_config(LIVE=True)
     try:
         with get_db_session() as session:
-            result = line.handle_command(session, "FREEZE", via="sms")
+            result = line.handle_command(session, "FREEZE", via="sms", operator_identity="admin")
         assert result["ok"] is True
         assert get_config().LIVE is False
         commands = line.ledger.replay("operator_command")
@@ -142,7 +137,7 @@ def test_opinion_becomes_self_signal_not_doctrine(tmp_path):
     with get_db_session() as session:
         result = line.handle_command(
             session, "OPINION: lean harder into transmission reform", via="sms"
-        )
+        , operator_identity="admin")
         signals = session.query(SelfSignal).all()
 
     assert result["ok"] is True
@@ -161,7 +156,7 @@ def test_why_explains_the_request(tmp_path):
             payload={"content": "Grid queues doubled since 2020."},
             rationale="unsourced statistic",
         )
-        result = line.handle_command(session, "WHY")
+        result = line.handle_command(session, "WHY", operator_identity="admin")
 
     assert result["ok"] is True
     assert "unsourced statistic" in result["reply"]
@@ -172,7 +167,7 @@ def test_unknown_command_returns_help(tmp_path):
     init_db()
     line = _line(tmp_path)
     with get_db_session() as session:
-        result = line.handle_command(session, "LAUNCH THE NUKES")
+        result = line.handle_command(session, "LAUNCH THE NUKES", operator_identity="admin")
     assert result["ok"] is False
     assert "YES" in result["reply"] and "FREEZE" in result["reply"]
 
@@ -189,3 +184,29 @@ def test_twilio_signature_validation(monkeypatch):
     assert validate_twilio_signature(url, params, good) is True
     assert validate_twilio_signature(url, params, "forged") is False
     assert validate_twilio_signature(url, params, "") is False
+
+
+def test_replayed_edit_never_retargets_a_new_request(tmp_path):
+    init_db()
+    line = _line(tmp_path)
+    with get_db_session() as session:
+        first = line.request_approval(session, kind="publish", summary="First")
+        command = f"EDIT {first.code} replacement"
+        assert line.handle_command(session, command, operator_identity="admin")["ok"]
+        second = line.request_approval(session, kind="publish", summary="Second")
+        assert not line.handle_command(session, command, operator_identity="admin")["ok"]
+        assert second.status == "pending" and "operator_edit" not in second.payload
+
+
+def test_historical_short_code_collision_requires_full_id(tmp_path):
+    init_db()
+    line = _line(tmp_path)
+    with get_db_session() as session:
+        first = line.request_approval(session, kind="publish", summary="First")
+        assert line.handle_command(session, f"YES {first.id}", operator_identity="admin")["ok"]
+        second = line.request_approval(session, kind="publish", summary="Second")
+        second.code = first.code
+        assert not line.handle_command(session, f"YES {first.code}", operator_identity="admin")["ok"]
+        assert not line.handle_command(session, f"YES {second.id[:8]}", operator_identity="admin")["ok"]
+        assert second.status == "pending"
+        assert line.handle_command(session, f"YES {second.id}", operator_identity="admin")["ok"]

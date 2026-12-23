@@ -1,0 +1,13 @@
+{
+  "id": "6bf30c0e-0e77-53cc-aff4-84a0dbb9e741",
+  "kind": "operator_mandate",
+  "trace_id": "74d2ed98-5e9c-587b-9bf4-b48fc9da2636",
+  "created_at": "2026-11-29T23:58:04+00:00",
+  "source_reference": "Alfonso’s DALEOBANKS Complete Execution Mandate, received 2026-11-29",
+  "public_signal_observed": false,
+  "context": "The audience-effect hypothesis comes from the operator mandate, not an invented public signal.",
+  "evidence_references": [
+    "CFPB-EMERGENCY-GUIDE",
+    "CFPB-SU-DINERO-SUS-METAS"
+  ]
+}

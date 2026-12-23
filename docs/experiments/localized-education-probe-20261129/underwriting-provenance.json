@@ -1,0 +1,24 @@
+{
+  "analysis_only": true,
+  "execution_authority": false,
+  "source_repository": "dababiyoda/WealthMachineIntelligence",
+  "source_commit": "c3f659b4de5ed4062ac6a822fb31680209c2059c",
+  "command": "OpportunityIntakeService().evaluate_packet(frozen_opportunity_packet)",
+  "transport": "local pure evaluator, no HTTP or account connection",
+  "assessment_id": "72b55732-a2f3-4109-98fb-3b6972e4ad92",
+  "assessment_sha256": "1e552ed9002eb1afe411029215ce5dbc3f08ff44481f5ef3d62d59569251716b",
+  "created_at": "2026-11-30T00:00:47.308165+00:00",
+  "verdict": "defer",
+  "requires_human_approval": true,
+  "limitations": [
+    "Six deterministic independently scoped critic roles; no independent human review or empirical validation.",
+    "General consumer-education sources do not establish audience demand.",
+    "Modeled economics and numeric engine scores are diagnostic and are not an offer, recommendation to invest, verified outcome or execution authority.",
+    "No database connection was configured; evaluator used local in-memory analysis only."
+  ],
+  "opportunity_packet_sha256": "2fe1415484f46cee49186e71d51de915c040a2295d6ae22b5592c14787943620",
+  "equivalent_published_commit": "872e7c539a2cb05f7caaec609c3296f4444425bb",
+  "source_tree_git_sha1": "a1e672594289bc1db4a4c3be0eef2b5c33234bea",
+  "reviewable_pull_request": "https://github.com/dababiyoda/WealthMachineIntelligence/pull/48",
+  "publication_equivalence": "The local evaluator commit and published review commit have identical complete Git trees."
+}
