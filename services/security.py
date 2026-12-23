@@ -30,12 +30,22 @@ def _parse_roles(claims: Dict[str, object]) -> List[str]:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
+    """The address the allowlist and the rate limit act on.
+
+    Any caller can write X-Forwarded-For, and each proxy adds the address it saw
+    at the end. So with N known proxies only the Nth entry from the right is
+    evidence. Fewer than N entries means the request did not come through them
+    all, and the header is ignored.
+    """
+    peer = request.client.host if request.client else "unknown"
+    hops = get_config().TRUST_PROXY_HOPS
+    if hops <= 0:
+        return peer
+    entries = [part.strip() for header in request.headers.getlist("x-forwarded-for")
+               for part in header.split(",")]
+    if len(entries) < hops or not entries[-hops]:
+        return peer
+    return entries[-hops]
 
 
 @dataclass

@@ -37,6 +37,7 @@ class Config:
     # Network safety
     ALLOWED_ORIGINS: List[str]
     ALLOWED_IPS: List[str]
+    TRUST_PROXY_HOPS: int
 
     # Media settings
     MEDIA_CATEGORY: str
@@ -181,6 +182,9 @@ def _build_config() -> Config:
         # Network safety
         ALLOWED_ORIGINS=[origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "*").split(",") if origin.strip()],
         ALLOWED_IPS=[ip.strip() for ip in os.getenv("ALLOWED_IPS", "").split(",") if ip.strip()],
+        # Reverse proxies between the caller and this process. A value that is
+        # not a number stops the start rather than trusting a guess.
+        TRUST_PROXY_HOPS=int(os.getenv("TRUST_PROXY_HOPS", "0") or "0"),
 
         # Media settings
         MEDIA_CATEGORY=os.getenv("MEDIA_CATEGORY", "tweet_image"),

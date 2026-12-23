@@ -17,7 +17,11 @@ const pythonProcess = spawn(pythonPath, [appPath], {
   stdio: "inherit",
   env: {
     ...process.env,
-    PORT: BACKEND_PORT.toString()
+    PORT: BACKEND_PORT.toString(),
+    // Only this proxy may reach the backend, and it is one hop. Raise
+    // TRUST_PROXY_HOPS by one for each proxy in front of this server.
+    BACKEND_HOST: "127.0.0.1",
+    TRUST_PROXY_HOPS: process.env.TRUST_PROXY_HOPS || "1"
   }
 });
 
@@ -41,6 +45,7 @@ const server = createServer(app);
 app.use('/api', createProxyMiddleware({
   target: `http://localhost:${BACKEND_PORT}`,
   changeOrigin: true,
+  xfwd: true, // adds the caller's address, which the backend's allowlist reads
   ws: false,
   pathRewrite: (path) => `/api${path}`,
 }));
@@ -48,6 +53,7 @@ app.use('/api', createProxyMiddleware({
 app.use('/ws', createProxyMiddleware({
   target: `http://localhost:${BACKEND_PORT}`,
   changeOrigin: true,
+  xfwd: true, // adds the caller's address, which the backend's allowlist reads
   ws: true,
   pathRewrite: (path) => `/ws${path === '/' ? '' : path}`,
 }));
@@ -58,6 +64,7 @@ backendRoutes.forEach(route => {
   app.use(route, createProxyMiddleware({
     target: `http://localhost:${BACKEND_PORT}`,
     changeOrigin: true,
+    xfwd: true,
     pathRewrite: (path) => `${route}${path === '/' ? '' : path}`,
   }));
 });

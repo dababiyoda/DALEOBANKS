@@ -1741,7 +1741,10 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 5000))
     uvicorn.run(
         "app:app",
-        host="0.0.0.0",
+        host=os.getenv("BACKEND_HOST", "0.0.0.0"),
         port=port,
+        # services.security reads X-Forwarded-For itself, by TRUST_PROXY_HOPS.
+        # uvicorn's own rewriting would replace the peer address it counts from.
+        proxy_headers=False,
         reload=os.getenv("NODE_ENV") == "development"
     )
