@@ -45,6 +45,8 @@ from services.idea_refinery import IdeaRefinery
 from services.wealthmachine_client import get_wealthmachine_client
 from services.venture_protocol import LANE_POLICY, packet_status_for_assessment
 from services.account_registry import AccountRegistry, AccountRegistryError
+from services import onboarding
+from services.institution import DaleoBanks
 from services.media_operating_system import (
     MediaOperatingSystem,
     MediaOperatingSystemError,
@@ -150,6 +152,31 @@ class OperatorCommandRequest(BaseModel):
 class IdeaIntakeRequest(BaseModel):
     text: str
     refine: bool = True
+
+class OnboardingAccount(BaseModel):
+    platform: str
+    handle: str
+    language: str = "en"
+    owned: StrictBool = False
+
+
+class OnboardingSource(BaseModel):
+    title: str = ""
+    url: str = ""
+    publisher: str = ""
+    text: str = ""
+    source_class: str = "public_discussion"
+    checked: StrictBool = False
+    topic: str = ""
+    claim: str = ""
+
+
+class OnboardingRequest(BaseModel):
+    accounts: List[OnboardingAccount]
+    destination: str = ""
+    budget_ceiling: float = 0.0
+    source: Optional[OnboardingSource] = None
+
 
 class LaneRequest(BaseModel):
     name: str
@@ -1855,6 +1882,32 @@ async def execute_media_draft(
         return {"success": True, **record}
     except DraftExecutionError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.get("/api/onboarding")
+async def onboarding_status(_: RequestContext = Depends(get_request_context)):
+    """Setup progress and the machine map. Echoes no answer."""
+    return onboarding.status()
+
+
+@app.get("/api/onboarding/answers")
+async def onboarding_answers(_: RequestContext = Depends(require_role("admin"))):
+    return onboarding.answers()
+
+
+@app.post("/api/onboarding")
+async def save_onboarding(
+    request: OnboardingRequest, _: RequestContext = Depends(require_role("admin")),
+):
+    """Save setup and register each account in shadow mode. Authorizes nothing."""
+    try:
+        declaration = onboarding.save(request.model_dump())
+        with get_db_session() as session:
+            DaleoBanks(declaration).bootstrap(session)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    get_ledger().record("onboarding_saved", {"accounts": len(declaration.accounts)})
+    return onboarding.status()
 
 
 @app.get("/api/lanes")

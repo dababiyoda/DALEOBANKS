@@ -92,11 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         description="Run the DALEOBANKS institution from a founder declaration.",
     )
     parser.add_argument(
-        "command",
-        choices=["validate", "preflight", "seed", "run", "report", "canon",
+        "command", nargs="?", default="start",
+        choices=["start", "onboard", "validate", "preflight", "seed", "run", "report", "canon",
                  "opus", "blueprint", "advance", "prove", "harvest", "kill",
                  "record", "find"],
-        help="validate the declaration, show what is authorized, seed the "
+        help="with no command, set up on first run and show status after; "
+             "onboard runs setup again. validate the declaration, show what is authorized, seed the "
              "canonical structure and blueprint, run one shadow cycle, print "
              "the report, dump the canon, render the Opus blueprint, ask what the work has done outside "
              "itself, or move one component along: advance it a level, prove "
@@ -140,6 +141,17 @@ def main(argv: list[str] | None = None) -> int:
         # The useful output is which decision has not been made.
         _emit({"ok": False, "error": str(exc)})
         return 2
+
+    if args.command in ("start", "onboard"):
+        from services.onboarding import status
+
+        needed = args.command == "onboard" or not status(args.declaration)["complete"]
+        if needed and sys.stdin.isatty():
+            from daleobanks.onboard import interview
+
+            return 0 if interview(args.declaration) else 2
+        _emit(status(args.declaration))
+        return 0
 
     if args.command == "canon":
         from services.canon import (

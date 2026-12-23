@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { getAdminJwt, setAdminJwt } from "@/lib/queryClient";
+import { AdminUnlock } from "@/components/admin-unlock";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -46,58 +47,6 @@ interface GoalProposal {
   rationale: string;
   status: string;
   created_at: string;
-}
-
-function AdminUnlock({ onUnlocked }: { onUnlocked: () => void }) {
-  const { toast } = useToast();
-  const [adminToken, setAdminToken] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const unlock = async () => {
-    setBusy(true);
-    try {
-      const response = await api.post("/api/auth/token", { admin_token: adminToken });
-      setAdminJwt(response.token);
-      setAdminToken("");
-      toast({ title: "Unlocked", description: "Admin session active for 12 hours." });
-      onUnlocked();
-    } catch {
-      toast({
-        title: "Unlock failed",
-        description: "That admin token was not accepted.",
-        variant: "destructive",
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card className="max-w-md">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <KeyRound className="h-4 w-4" /> Admin unlock
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="text-sm text-muted-foreground">
-          Review the exact request before deciding. Approval never enables LIVE
-          or grants standing permission. Unlock with your operator token.
-        </p>
-        <Label htmlFor="admin-token">Admin token</Label>
-        <Input
-          id="admin-token"
-          type="password"
-          value={adminToken}
-          onChange={(e) => setAdminToken(e.target.value)}
-          placeholder="ADMIN_TOKEN"
-        />
-        <Button onClick={unlock} disabled={busy || !adminToken}>
-          Unlock
-        </Button>
-      </CardContent>
-    </Card>
-  );
 }
 
 export default function Approvals() {

@@ -239,9 +239,22 @@ class DaleoBanks:
 
         seeded_accounts: List[str] = []
         for spec in self.declaration.accounts:
-            existing = session.query(AccountLane).filter(
-                lambda row, s=spec: row.name == s.get("name")
-            ).first()
+            handle = str(spec.get("handle") or "")
+            platform = str(spec.get("platform", "x")).lower()
+            same = [row for row in session.query(AccountLane).all()
+                    if row.platform.lower() == platform]
+            existing = next(
+                (r for r in same if r.handle.lower() == handle.lower()
+                 and (handle or r.name == spec.get("name"))), None)
+            if existing is None and handle:
+                # A planned surface becomes this account once its handle is known.
+                existing = next((r for r in same if not r.handle
+                                 and r.status == "SHADOW"), None)
+                if existing is not None:
+                    existing.handle = handle
+                    existing.name = spec.get("name", existing.name)
+                    existing.language = spec.get("language", existing.language)
+                    session.commit()
             if existing is not None:
                 seeded_accounts.append(existing.id)
                 continue
@@ -260,7 +273,7 @@ class DaleoBanks:
                 risk_level=spec.get("risk_level", "low"),
                 legal_principal=self.declaration.founder,
                 parent_identity="DALEOBANKS",
-                public_brand_name=spec.get("name", ""),
+                public_brand_name=spec.get("public_brand_name") or spec.get("name", ""),
                 region=spec.get("region", "global"),
                 topic_lane=spec.get("topic_lane", ""),
                 status="SHADOW",

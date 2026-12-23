@@ -15,6 +15,7 @@ import Analytics from "@/pages/analytics";
 import Configuration from "@/pages/configuration";
 import ActivityLog from "@/pages/activity-log";
 import Health from "@/pages/health";
+import Setup, { FirstRun } from "@/pages/setup";
 import NotFound from "@/pages/not-found";
 
 // Layout components
@@ -29,7 +30,12 @@ function Router() {
         <Header />
         <main className="flex-1 overflow-auto">
           <Switch>
-            <Route path="/" component={Dashboard} />
+            <Route path="/">
+              <FirstRun>
+                <Dashboard />
+              </FirstRun>
+            </Route>
+            <Route path="/setup" component={Setup} />
             <Route path="/persona" component={PersonaEditor} />
             <Route path="/analytics" component={Analytics} />
             <Route path="/config" component={Configuration} />

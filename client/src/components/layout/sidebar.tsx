@@ -10,11 +10,13 @@ import {
   Bot,
   Sparkles,
   CheckSquare,
-  Lightbulb
+  Lightbulb,
+  Compass
 } from "lucide-react";
 
 const navigation = [
   { name: "Overview", href: "/", icon: LayoutDashboard },
+  { name: "Setup", href: "/setup", icon: Compass },
   { name: "Persona Editor", href: "/persona", icon: Brain },
   { name: "The Mind", href: "/mind", icon: Sparkles },
   { name: "Idea Refinery", href: "/refinery", icon: Lightbulb },
@@ -29,13 +31,13 @@ export default function Sidebar() {
   const [location] = useLocation();
 
   return (
-    <div className="w-64 bg-card border-r border-border min-h-screen">
-      <div className="p-6">
+    <div className="w-14 md:w-64 shrink-0 bg-card border-r border-border min-h-screen">
+      <div className="p-2 md:p-6">
         <div className="flex items-center space-x-3 mb-8">
           <div className="w-10 h-10 bg-gradient-to-br from-primary to-primary/80 rounded-lg flex items-center justify-center">
             <Bot className="text-primary-foreground text-lg" />
           </div>
-          <div>
+          <div className="hidden md:block">
             <h1 className="text-xl font-bold text-foreground">DaLeoBanks</h1>
             <p className="text-sm text-muted-foreground">AI Agent Dashboard</p>
           </div>
@@ -55,7 +57,7 @@ export default function Sidebar() {
                   )}
                 >
                   <item.icon className="h-4 w-4" />
-                  <span>{item.name}</span>
+                  <span className="sr-only md:not-sr-only">{item.name}</span>
                 </div>
               </Link>
             );

@@ -97,6 +97,19 @@ python -m daleobanks run         # one full cycle, shadow only
 python -m daleobanks report      # the status report, computed from the store
 ```
 
+### First run
+
+Open the dashboard and it takes you to **Setup**, or run `python -m daleobanks`
+in a terminal. Setup asks for your social accounts, where your audience lives, a
+budget ceiling, and a first source, and shows how every repository in the
+machine is connected. Answers go to `founder_declaration.yaml`, which is not
+committed. It never asks for passwords or keys, and every account starts in
+shadow mode.
+
+The Setup page needs an operator token to save: set `ADMIN_TOKEN` and
+`JWT_SECRET` in your environment to long random strings (32 or more characters)
+of your own.
+
 ### Recording what actually happened
 
 ```bash
