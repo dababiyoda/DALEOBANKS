@@ -521,6 +521,7 @@ class DaleoBanks:
         Runs only what the declaration supports. A missing piece stops that
         stage and is reported rather than substituted.
         """
+        from services.media_operating_system import MediaOperatingSystemError
         from services.social_base import BaseSocialClient
 
         boot = self.bootstrap(session)
@@ -540,25 +541,42 @@ class DaleoBanks:
         discovery = self.declaration.source_packet.get("discovery_source", "direct")
         source_ids: List[str] = []
         for spec in sources:
-            record = self.media.ingest_source(
-                session,
-                title=spec.get("title", ""), url=spec.get("url", ""),
-                source_class=spec.get("source_class", "credible_news"),
-                topic=topic, source_text=spec.get("text", ""),
-                publisher=spec.get("publisher", ""), discovery_source=discovery,
-                primary_source_url=spec.get("primary_source_url", ""),
-            )
+            try:
+                record = self.media.ingest_source(
+                    session,
+                    title=spec.get("title", ""), url=spec.get("url", ""),
+                    source_class=spec.get("source_class", "credible_news"),
+                    topic=topic, source_text=spec.get("text", ""),
+                    publisher=spec.get("publisher", ""), discovery_source=discovery,
+                    primary_source_url=spec.get("primary_source_url", ""),
+                    evidence_status=str(spec.get("evidence_status", "DISCOVERED")),
+                )
+            except MediaOperatingSystemError as exc:
+                steps.append({
+                    "step": "ingest", "status": "REFUSED",
+                    "source": spec.get("url", ""), "reason": str(exc),
+                })
+                steps.append(self._chase_step(session))
+                return {"cycle": "PARTIAL", "steps": steps}
             source_ids.append(record.id)
         steps.append({"step": "ingest", "status": "OK", "sources": len(source_ids)})
 
-        claim = self.media.create_claim(
-            session, statement=self.declaration.source_packet.get(
-                "claim", f"A recurring pattern in {topic} that is not widely priced in."
-            ),
-            source_ids=source_ids, evidence_class="SUPPORTED_INFERENCE",
-            confidence=0.6,
-            uncertainty="single-window observation; not causal",
-        )
+        try:
+            claim = self.media.create_claim(
+                session, statement=self.declaration.source_packet.get(
+                    "claim", f"A recurring pattern in {topic} that is not widely priced in."
+                ),
+                source_ids=source_ids, evidence_class="SUPPORTED_INFERENCE",
+                confidence=0.6,
+                uncertainty="single-window observation; not causal",
+            )
+        except MediaOperatingSystemError as exc:
+            steps.append({
+                "step": "claim", "status": "REFUSED", "reason": str(exc),
+                "fix": "read each source, then set evidence_status: CHECKED on it",
+            })
+            steps.append(self._chase_step(session))
+            return {"cycle": "PARTIAL", "steps": steps}
         steps.append({"step": "claim", "status": "OK", "claim_id": claim.id})
 
         content = self.media.create_content(
@@ -579,37 +597,60 @@ class DaleoBanks:
         )
         steps.append({"step": "content", "status": "OK", "content_id": content.id})
 
-        artifacts: List[str] = []
-        for language in self.declaration.languages:
-            artifact = self.media.localize(
+        # Every declared surface runs in the same cycle, each from its own
+        # localized artifact. One refusal does not stop the others.
+        accounts = self.declaration.accounts
+        targets = [(a.get("platform", "x"), a.get("language", "en")) for a in accounts]
+        covered = {language for _, language in targets}
+        unowned = [(targets[0][0], language) for language in self.declaration.languages
+                   if language not in covered]
+        artifacts: Dict[Any, str] = {}
+        for platform, language in dict.fromkeys(targets + unowned):
+            artifacts[(platform, language)] = self.media.localize(
                 session, content_id=content.id, language=language,
                 region=self.declaration.source_packet.get("region", "global"),
-                platform=self.declaration.accounts[0].get("platform", "x"),
+                platform=platform,
                 text=content.thesis, claim_ids=[claim.id], source_ids=source_ids,
                 disclosure="AI-assisted. Educational only.",
-            )
-            artifacts.append(artifact.id)
+            ).id
         steps.append({"step": "localize", "status": "OK", "artifacts": len(artifacts)})
 
         # live=False is the whole posture: the adapter refuses external
         # effects, so the strongest thing a cycle can do is write a receipt.
-        client = adapter or BaseSocialClient(enabled=True, live=False)
-        try:
-            receipt = _run_sync(self.media.shadow_publish(
-                session, content_id=content.id,
-                localized_artifact_id=artifacts[0],
-                account_id=self._account_ids[0], adapter=client,
-            ))
-            steps.append({
-                "step": "shadow_publish", "status": "OK",
-                "receipt_id": receipt.id, "external_effect": receipt.external_effect,
-                "mode": receipt.mode,
-            })
-        except Exception as exc:
-            # A refusal is a legitimate outcome, not a crash. The account may
-            # not be authorized, or a guard may have fired, and either way the
-            # cycle continues and reports it.
-            steps.append({"step": "shadow_publish", "status": "REFUSED", "reason": str(exc)})
+        surfaces: List[Dict[str, Any]] = []
+        used = set()
+        for spec, account_id, target in zip(accounts, self._account_ids, targets):
+            surface = {"account": spec.get("name", ""), "platform": target[0]}
+            if target in used:
+                # Same words, same platform, two accounts is amplification.
+                surface.update(status="SKIPPED", reason=(
+                    "another account already carries this text on this platform"))
+                surfaces.append(surface)
+                continue
+            used.add(target)
+            client = adapter
+            if client is None:
+                client = BaseSocialClient(enabled=True, live=False)
+                client.platform = target[0]
+            try:
+                receipt = _run_sync(self.media.shadow_publish(
+                    session, content_id=content.id,
+                    localized_artifact_id=artifacts[target],
+                    account_id=account_id, adapter=client,
+                ))
+                surface.update(status="OK", receipt_id=receipt.id,
+                               external_effect=receipt.external_effect,
+                               mode=receipt.mode)
+            except Exception as exc:
+                # A refusal is a legitimate outcome, not a crash. The account
+                # may not be authorized, or a guard may have fired, and either
+                # way the cycle continues and reports it.
+                surface.update(status="REFUSED", reason=str(exc))
+            surfaces.append(surface)
+        steps.append({
+            **{k: v for k, v in surfaces[0].items() if k not in ("account", "platform")},
+            "step": "shadow_publish", "surfaces": surfaces,
+        })
 
         steps.append(self._predeclare_step(session))
         steps.append(self._chase_step(session))

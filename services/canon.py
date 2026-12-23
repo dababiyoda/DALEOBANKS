@@ -524,21 +524,7 @@ def default_declaration(founder: str = "Alfonso Lopez",
     Those are the six declarations, and their absence is the point — the
     system runs, reports what it did, and names them.
     """
-    return {
-        "founder": founder,
-        "timezone": timezone,
-        "campaign": {
-            "aspiration": "Prove one real DALEOBANKS source-to-owned-relationship transaction",
-            "success_state": "One retained external observation from a declared surface",
-            "gate": "Founder-declared surface, source packet, destination, and exact authority",
-            "sbm": "AUTHORIZED_EXTERNAL_EVIDENCE_LOOP_CLOSURE_RATE",
-            "evidence_threshold": "One retained observation: positive, negative, mixed, or inconclusive",
-            "resource_ceiling": "USD 0 — no spend authorized",
-            "stop_condition": "No response within 14 days, or any integrity guard fires",
-        },
-        "owned_audience": {"destination": "", "channel": "email"},
-        "budget": {"ceiling": 0.0, "currency": "USD"},
-        "accounts": [{
+    accounts = [{
             "name": FLAGSHIP_CHANNEL["name"],
             "platform": "x",
             "handle": "",
@@ -557,7 +543,26 @@ def default_declaration(founder: str = "Alfonso Lopez",
             "public_brand_name": FLAGSHIP_CHANNEL["public_brand_name"],
             "parent_identity": FLAGSHIP_CHANNEL["parent_identity"],
             "topic_lane": "flagship_rabbit_hole",
-        }],
+        }]
+    # Handle confirmed on 2026-12-23 through the channel owner's own login,
+    # not public search.
+    youtube = {**accounts[0], "name": "UNIIMENTE YouTube",
+               "platform": "youtube", "handle": "@uniimente"}
+    return {
+        "founder": founder,
+        "timezone": timezone,
+        "campaign": {
+            "aspiration": "Prove one real DALEOBANKS source-to-owned-relationship transaction",
+            "success_state": "One retained external observation from a declared surface",
+            "gate": "Founder-declared surface, source packet, destination, and exact authority",
+            "sbm": "AUTHORIZED_EXTERNAL_EVIDENCE_LOOP_CLOSURE_RATE",
+            "evidence_threshold": "One retained observation: positive, negative, mixed, or inconclusive",
+            "resource_ceiling": "USD 0 — no spend authorized",
+            "stop_condition": "No response within 14 days, or any integrity guard fires",
+        },
+        "owned_audience": {"destination": "", "channel": "email"},
+        "budget": {"ceiling": 0.0, "currency": "USD"},
+        "accounts": accounts + [youtube],
         "source_packet": {
             "topic": "cross-border financial friction",
             "discovery_source": DAILY_NEWS["preferred_discovery"],

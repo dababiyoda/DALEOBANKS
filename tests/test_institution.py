@@ -349,3 +349,33 @@ def test_daily_edition_refuses_with_nothing_to_report(declaration_path):
         result = institution.daily_edition(session)
     assert result["status"] == "REFUSED"
     assert "nothing to report" in result["reason"]
+
+
+def test_every_declared_surface_runs_in_one_cycle():
+    from db.models import PublicationReceipt
+    from db.session import get_db_session, init_db
+
+    declaration = Declaration.canonical()
+    assert [a["handle"] for a in declaration.accounts] == ["", "@uniimente"]
+    declaration.accounts.append({**declaration.accounts[1], "name": "Second", "handle": "@second"})
+    declaration.source_packet["sources"] = [{
+        "title": "t", "url": "https://example.org/a",
+        "source_class": "credible_news", "publisher": "p", "text": "body"}]
+    init_db()
+    with get_db_session() as session:
+        # A finance topic on an unread source is refused by name, not a crash.
+        refused = DaleoBanks(declaration).run_cycle(session)["steps"]
+        assert next(s for s in refused if s["step"] == "claim")["status"] == "REFUSED"
+        declaration.source_packet["sources"][0].update(
+            url="https://example.org/b", text="other", evidence_status="CHECKED")
+        refused = DaleoBanks(declaration).run_cycle(session)["steps"]
+        assert next(s for s in refused if s["step"] == "ingest")["status"] == "REFUSED"
+        declaration.source_packet["sources"][0]["primary_source_url"] = "https://example.org/b"
+        before = {r.id for r in session.query(PublicationReceipt).all()}
+        out = DaleoBanks(declaration).run_cycle(session)
+        step = next(s for s in out["steps"] if s["step"] == "shadow_publish")
+        assert [(s["platform"], s["status"]) for s in step["surfaces"]] == [
+            ("x", "OK"), ("youtube", "OK"), ("youtube", "SKIPPED")]
+        new = [r for r in session.query(PublicationReceipt).all() if r.id not in before]
+        assert {r.platform for r in new} == {"x", "youtube"}
+        assert not any(r.external_effect for r in new)

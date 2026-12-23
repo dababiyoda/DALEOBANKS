@@ -47,11 +47,29 @@ accounts:
     monetization_policy: "none"
     risk_level: "medium"
 
+  # Confirmed through the owner's login on 2026-12-23. Add one block like this
+  # per account you own; each runs in the same cycle. Never put an email,
+  # password, or token in this file.
+  - name: "UNIIMENTE YouTube"
+    platform: "youtube"
+    handle: "@uniimente"
+    language: "en"
+    identity_type: "brand_account"
+    purpose: "Flagship public rabbit hole: FIRE, discoveries, psychology"
+    audience: "Immigrant builders and cross-border earners"
+    allowed_topics: ["financial_independence", "technology", "psychology", "news"]
+    forbidden_topics: ["individual_financial_advice", "medical_diagnosis"]
+    monetization_policy: "none"
+    risk_level: "medium"
+
 # The source packet the first cycle reasons over. Feedly is a preferred
 # discovery route, never the evidence itself.
 source_packet:
   topic: "cross-border financial friction"
   discovery_source: "feedly"
   sources: []                        # fill with {title, url, source_class, publisher, text}
+                                     # finance, health and legal topics also need
+                                     # evidence_status: "CHECKED" once you have read it,
+                                     # plus primary_source_url if Feedly found it
 
 languages: ["en"]                    # add a lane only when evidence earns it
