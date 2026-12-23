@@ -544,6 +544,7 @@ class MediaOperatingSystem:
         ).first()
         if artifact is None or artifact.content_id != content.id:
             raise MediaOperatingSystemError("localized artifact does not belong to content")
+        self._claims(session, content.claim_ids)  # refuses corrected claims
         if not adapter.enabled:
             raise MediaOperatingSystemError("platform adapter is disabled")
         if adapter.live:
@@ -638,6 +639,11 @@ class MediaOperatingSystem:
         rows = session.query(ClaimRecord).filter(lambda row: row.id in unique).all()
         if len(rows) != len(unique):
             raise MediaOperatingSystemError("one or more claim_ids are not registered")
+        corrected = [row.id for row in rows if row.evidence_status == "CORRECTED"]
+        if corrected:
+            raise MediaOperatingSystemError(
+                f"claims {corrected} were corrected; rebuild on a corrected claim"
+            )
         return rows
 
     @staticmethod

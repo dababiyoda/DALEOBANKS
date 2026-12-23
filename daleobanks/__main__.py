@@ -94,13 +94,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command",
         choices=["validate", "preflight", "seed", "run", "report", "canon",
-                 "opus", "blueprint", "advance", "prove", "harvest", "kill"],
+                 "opus", "blueprint", "advance", "prove", "harvest", "kill",
+                 "record", "find"],
         help="validate the declaration, show what is authorized, seed the "
              "canonical structure and blueprint, run one shadow cycle, print "
              "the report, dump the canon, render the Opus blueprint, ask what the work has done outside "
              "itself, or move one component along: advance it a level, prove "
-             "it with outside evidence, harvest its lesson, kill it",
+             "it with outside evidence, harvest its lesson, kill it; record "
+             "something that happened in the world; find past content",
     )
+    parser.add_argument("subject", nargs="?", default="",
+                        help="event name for `record`, words for `find`")
+    parser.add_argument("--data", default="{}",
+                        help="JSON object for `record`, or @path to one")
     parser.add_argument("--declaration", default=DEFAULT_DECLARATION_PATH)
     parser.add_argument("--component", help="component name, as `opus` prints it")
     parser.add_argument("--to", dest="to_level", help="target maturity level")
@@ -120,6 +126,12 @@ def main(argv: list[str] | None = None) -> int:
         from daleobanks.blueprint import render_markdown
 
         sys.stdout.write(render_markdown())
+        return 0
+
+    if args.command == "record" and not args.subject:
+        from daleobanks.record import describe
+
+        _emit(describe())
         return 0
 
     try:
@@ -180,6 +192,20 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("advance", "prove", "harvest", "kill"):
             institution.seed_opus(session)
             return _move_component(institution, session, args)
+        elif args.command == "record":
+            from daleobanks.record import record_event
+
+            try:
+                _emit({"ok": True, "recorded": args.subject,
+                       "record": record_event(session, args.subject, args.data)})
+            except (ValueError, OSError) as exc:
+                _emit({"ok": False, "refused": str(exc)})
+                return 2
+        elif args.command == "find":
+            from services.community import search_archive
+
+            _emit({"query": args.subject,
+                   "results": search_archive(session, args.subject)})
         elif args.command == "run":
             _emit(institution.run_cycle(session))
         else:

@@ -678,6 +678,8 @@ class DaleoBanks:
             LocalizedArtifact, OpportunityPacket, PublicationReceipt,
             SourceRecord, VentureAssessment,
         )
+        from services.community import CommunityOperatingSystem
+        from services.corrections import CorrectionLedger
         from services.venture_protocol import is_authoritative_wmi_assessment
 
         accounts = session.query(AccountLane).all()
@@ -708,6 +710,8 @@ class DaleoBanks:
             "OWNED_AUDIENCE": self.ladder.owned_audience_size(session),
             "REVENUE": commerce["reconciled_revenue"],
             "FREE_CASH_FLOW": commerce["contribution_margin"],
+            "CORRECTIONS_OWED_TO_AUDIENCE": CorrectionLedger().outstanding(session),
+            "COHORTS": CommunityOperatingSystem().progress(session),
             "OPPORTUNITY_PACKETS": len(session.query(OpportunityPacket).all()),
             "WMI_REAL_PATH": (
                 "EXERCISED" if any(

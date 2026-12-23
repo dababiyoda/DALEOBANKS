@@ -134,7 +134,7 @@
     "Per-service unit tests do not catch integration defects. Composing the parts surfaced two immediately: AccountLane takes legal_principal not owner, and shadow_publish is a coroutine. Both were green in isolation.",
     "A CLI that writes logs to stdout is not pipeable. The shared logger did, and one DRY RUN line broke . Found only by running the thing end to end."
   ],
-  "tests": "624 passing",
+  "tests": "1152 passing",
   "ci": "GITHUB_ACTIONS_CONFIGURED_ON_THIS_BRANCH; runs pytest from requirements.txt plus governance JSON parse on every push and PR",
   "strongest_counterargument": "The institution now boots from nothing, seeds its own canonical structure, and refuses every claim it has not earned. It is a complete, honest, runnable machine with zero participants. The defaults carry the mandate; they cannot carry a customer.",
   "next_smallest_implementation": "Four values: handle, destination, budget ceiling, source packet. Then run it.",
@@ -184,7 +184,7 @@
       "Localization Engine",
       "Risk Classifier",
       "Publication Receipt",
-      "Correction Ledger (Phase 1 branch)",
+      "Correction Ledger (built here in services/corrections.py; the Phase 1 version was never reachable)",
       "Scheduler",
       "Analytics / Experiment Engine",
       "Opportunity Router",
@@ -211,7 +211,7 @@
       "rage-bait reward guard: per-arm engagement, capability, and trust deltas now computed in ExperimentsService.get_arm_performance; the guard withholds reinforcement on the degradation signature"
     ],
     "not_wired": [
-      "participant_ladder, dependency_registry, debate_engine, incident_posture, goal_chase have no API routes by design, so the Phase 1 branch's app.py changes merge cleanly. They are callable services with no HTTP surface."
+      "participant_ladder, dependency_registry, debate_engine, incident_posture, goal_chase have no API routes by design, so the Phase 1 branch's app.py changes merge cleanly. They are callable services with no HTTP surface. The participant ladder, corrections, and cohorts are operable from the command line: python -m daleobanks record."
     ],
     "binding_caveat": "The guard binds only where evidence exists. An arm with no helpfulness ratings gets no capability delta and the guard stays inert for it, by design \u2014 absence of a signal is not a neutral signal. Trust is attributed at the portfolio level, so it is a coarse signal, not per-post attribution."
   },
@@ -221,7 +221,9 @@
       "python -m daleobanks validate",
       "python -m daleobanks preflight",
       "python -m daleobanks run",
-      "python -m daleobanks report"
+      "python -m daleobanks report",
+      "python -m daleobanks record",
+      "python -m daleobanks find <words>"
     ],
     "authority": "A declaration seeds surfaces SHADOW with SHADOW_ONLY and never raises authority.",
     "report": "Computed from the durable store. No field is hand-entered.",
@@ -245,15 +247,15 @@
   "opus_compounding": {
     "blueprint": "62 components across all six tiers \u2014 every section 84 deliverable now on the map",
     "maturity": {
-      "BLUEPRINT": 29,
+      "BLUEPRINT": 26,
       "SKETCHED": 6,
-      "BUILT": 27,
+      "BUILT": 30,
       "EXERCISED": 0,
       "PROVEN": 0,
       "HARDENED": 0
     },
     "verdict": "ARCHITECTURE_ONLY",
-    "in_construction": "33 of a 12 ceiling \u2014 advancement refused until something is proven",
+    "in_construction": "36 of a 12 ceiling \u2014 advancement refused until something is proven",
     "note": "The blueprint is never rationed and recording what is already built is never refused. What is rationed is advancing further while nothing has produced a consequence. PROVEN and HARDENED cannot be declared: PROVEN needs external evidence, HARDENED needs three of them plus a survived failure mode."
   }
 }

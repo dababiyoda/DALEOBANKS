@@ -43,7 +43,7 @@ The seven dimensions: capability, knowledge, capital, proof, distribution, auton
 
 ## Current state
 
-62 components. BLUEPRINT 29, SKETCHED 6, BUILT 27, EXERCISED 0, PROVEN 0, HARDENED 0. Proven: 0 until a real outside consequence is admitted.
+62 components. BLUEPRINT 26, SKETCHED 6, BUILT 30, EXERCISED 0, PROVEN 0, HARDENED 0. Proven: 0 until a real outside consequence is admitted.
 
 ## Action (8)
 
@@ -65,7 +65,7 @@ The seven dimensions: capability, knowledge, capital, proof, distribution, auton
 | account registry | BUILT | infrastructure, autonomy | 90d | owned distribution rails | an official surface is verified against the registry by someone outside |
 | aspiration registry | BUILT | proof, capability | 120d | infinite goal chase | a blocked aspiration is unblocked by something built outside |
 | claim and evidence library | BUILT | knowledge, proof | 60d | proof and truth super-node | an outside reader corrects a claim and the correction is published |
-| content archive | BLUEPRINT | knowledge, distribution | 90d | owned distribution rails | someone finds and uses an old piece without being pointed at it |
+| content archive | BUILT | knowledge, distribution | 90d | owned distribution rails | someone finds and uses an old piece without being pointed at it |
 | operating work packet | BUILT | knowledge, autonomy | 90d | institutional evidence spine | a fresh operator resumes the work from the packet alone, without asking what was happening |
 | owned audience list | BLUEPRINT | distribution | 60d | owned distribution rails | one person consents to be reached off-platform and is reached |
 | persona and brand genome | BUILT | knowledge, distribution | 120d | content archive | a stranger identifies DALEOBANKS work without the name on it |
@@ -81,7 +81,7 @@ The seven dimensions: capability, knowledge, capital, proof, distribution, auton
 | audience intelligence ledger | BUILT | knowledge, distribution | 120d | media operating system | a segment prediction is confirmed by behavior nobody prompted |
 | automation loom | SKETCHED | autonomy, capability | 150d | owned distribution rails | a routine workflow runs unattended for a month and its failures were all caught by its own guards |
 | campaign planner | BUILT | distribution, proof | 120d | media operating system | a campaign hits a predeclared threshold it could have missed |
-| community operating system | BLUEPRINT | capability, distribution | 150d | immigrant capability community | a cohort completes a learning path without staff intervention |
+| community operating system | BUILT | capability, distribution | 150d | immigrant capability community | a cohort completes a learning path without staff intervention |
 | compounding ledger | BUILT | proof, knowledge | 90d | institutional evidence spine | a component is killed or reshaped because this ledger refused it, and the resources go somewhere that works |
 | content factory | BUILT | distribution, capability | 90d | media operating system | one researched thesis becomes artifacts on three surfaces and one outperforms the others for a reason that was predicted |
 | correction ledger | BUILT | proof, knowledge | 120d | proof and truth super-node | a published correction is acknowledged by someone who saw the original |
@@ -94,7 +94,7 @@ The seven dimensions: capability, knowledge, capital, proof, distribution, auton
 | media operating system | BUILT | distribution, knowledge | 90d | immigrant capability community | a published piece produces a reply from someone who was not already in the audience |
 | opportunity router | BUILT | capital, proof | 90d | early cash engine | WMI returns an assessment on a packet this system produced, through the real intake and not the mock |
 | participant ladder | BUILT | capability, distribution | 90d | immigrant capability community | one person advances a rung by a verified voluntary action |
-| pumpstation handoff | BLUEPRINT | capital, capability | 150d | eligibility super-node | one person is handed off with disclosure and consent and reports the outcome |
+| pumpstation handoff | BUILT | capital, capability | 150d | eligibility super-node | one person is handed off with disclosure and consent and reports the outcome |
 | relationship memory | SKETCHED | capability, knowledge | 120d | collaboration and expert network | a returning collaborator is recognized and served better because of it, with consent on record |
 | risk classifier | BUILT | proof, capability | 120d | media operating system | a high-risk draft is stopped before publication by the classifier and an outside reviewer agrees it should have been |
 | scheduler | BUILT | autonomy, distribution | 120d | automation loom | a scheduled action fires unattended and its failure is caught by its own liveness guard rather than by a person noticing |

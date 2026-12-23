@@ -413,7 +413,7 @@ OPUS_COMPONENTS = (
        parent="collaboration and expert network"),
     _c("community operating system", "system", ["capability", "distribution"],
        "a cohort completes a learning path without staff intervention", 150,
-       parent="immigrant capability community"),
+       maturity="BUILT", parent="immigrant capability community"),
     _c("automation loom", "system", ["autonomy", "capability"],
        "a routine workflow runs unattended for a month and its failures were "
        "all caught by its own guards", 150, maturity="SKETCHED",
@@ -432,7 +432,7 @@ OPUS_COMPONENTS = (
        parent="institutional evidence spine"),
     _c("pumpstation handoff", "system", ["capital", "capability"],
        "one person is handed off with disclosure and consent and reports the "
-       "outcome", 150, parent="eligibility super-node"),
+       "outcome", 150, maturity="BUILT", parent="eligibility super-node"),
 
     _c("campaign planner", "system", ["distribution", "proof"],
        "a campaign hits a predeclared threshold it could have missed", 120,
@@ -467,7 +467,7 @@ OPUS_COMPONENTS = (
        60, maturity="BUILT", parent="proof and truth super-node"),
     _c("content archive", "asset", ["knowledge", "distribution"],
        "someone finds and uses an old piece without being pointed at it", 90,
-       parent="owned distribution rails"),
+       maturity="BUILT", parent="owned distribution rails"),
     _c("account registry", "asset", ["infrastructure", "autonomy"],
        "an official surface is verified against the registry by someone "
        "outside", 90, maturity="BUILT", parent="owned distribution rails"),

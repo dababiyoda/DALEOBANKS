@@ -97,6 +97,21 @@ python -m daleobanks run         # one full cycle, shadow only
 python -m daleobanks report      # the status report, computed from the store
 ```
 
+### Recording what actually happened
+
+```bash
+python -m daleobanks record                 # every event and its required fields
+python -m daleobanks record participant --data '{"handle_ref": "p-001", "purposes": ["cohort"], "retention_until": "2027-12-31"}'
+python -m daleobanks record sale --data @sale.json
+python -m daleobanks find "remittance fees" # search past content, corrections flagged
+```
+
+Participants, consent, advancement, owned relationships, sales, refunds,
+collaborations, handoffs, corrections, and cohorts. This writes to the local
+store only: it contacts no one, charges no one, and publishes nothing. Use a
+pseudonymous `handle_ref`, never a name or address. Records persist in
+`data/agent_store.jsonl`, which is not committed.
+
 ### Opus Maximus: the blueprint and the gate
 
 ```bash

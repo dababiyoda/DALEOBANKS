@@ -877,6 +877,7 @@ class CommerceRecord:
     direct_cost: float = 0.0
     repeat: bool = False
     refunded: bool = False
+    refund_ref: str = ""
     occurred_at: str = ""
     created_at: datetime = field(default_factory=_utcnow)
 
@@ -1160,7 +1161,42 @@ class HarvestRecord:
     cost_paid: str = ""
     recorded_at: datetime = field(default_factory=_utcnow)
 
+@dataclass
+class CorrectionRecord:
+    """A claim that was wrong, what is right, and whether people were told."""
+
+    id: str = field(default_factory=_uuid)
+    claim_id: str = ""
+    original_statement: str = ""
+    corrected_statement: str = ""
+    reason: str = ""
+    evidence_ref: str = ""
+    material: bool = True
+    affected_content_ids: List[str] = field(default_factory=list)
+    affected_receipt_ids: List[str] = field(default_factory=list)
+    status: str = "ISSUED"          # ISSUED | PUBLISHED | ACKNOWLEDGED
+    published_ref: str = ""
+    published_at: str = ""
+    acknowledged_ref: str = ""
+    created_at: datetime = field(default_factory=_utcnow)
+
+
+@dataclass
+class CohortRecord:
+    """People moving along one learning path together."""
+
+    id: str = field(default_factory=_uuid)
+    name: str = ""
+    purpose: str = ""
+    node_ids: List[str] = field(default_factory=list)
+    # participant_id -> completed steps, each backed by one verified action
+    progress: Dict[str, List[Dict[str, str]]] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=_utcnow)
+
+
 __all__ = [
+    "CorrectionRecord",
+    "CohortRecord",
     "Tweet",
     "Action",
     "KPI",

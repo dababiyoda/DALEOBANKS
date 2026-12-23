@@ -420,6 +420,30 @@ class ParticipantLadder:
         })
         return entry
 
+    def record_refund(
+        self, session: Any, *, commerce_id: str, refund_ref: str, reason: str
+    ) -> CommerceRecord:
+        """Money went back. The sale stays on record and stops counting."""
+        entry = session.query(CommerceRecord).filter(
+            lambda row: row.id == commerce_id
+        ).first()
+        if entry is None:
+            raise ParticipantLadderError("commerce record is not registered")
+        if entry.refunded:
+            raise ParticipantLadderError("commerce record is already refunded")
+        if not (refund_ref or "").strip() or not (reason or "").strip():
+            raise UnreconciledRevenueError(
+                "a refund requires a reconciliation reference and a reason"
+            )
+        entry.refunded = True
+        entry.refund_ref = refund_ref.strip()
+        session.commit()
+        self.ledger.record("commerce_refunded", {
+            "commerce_id": entry.id, "amount": entry.amount,
+            "currency": entry.currency, "reason": reason.strip(),
+        })
+        return entry
+
     def commercial_scorecard(self, session: Any) -> Dict[str, Any]:
         """Reconciled revenue and contribution margin. Refunds subtract."""
         rows = [r for r in session.query(CommerceRecord).all()
@@ -548,6 +572,14 @@ class ParticipantLadder:
         ).first()
         if handoff is None:
             raise ParticipantLadderError("handoff is not registered")
+        if status in ("SENT", "ACCEPTED"):
+            # Consent is checked when it is used, not only when it was given.
+            record = self._participant(session, handoff.participant_id)
+            if record.consent_state not in ("CONTACT", "RESEARCH"):
+                raise ConsentError(
+                    f"cannot mark a handoff {status}: participant consent state "
+                    f"is '{record.consent_state}'"
+                )
         handoff.status = status
         handoff.outcome = outcome.strip()
         handoff.outcome_recorded_at = _now().isoformat()
