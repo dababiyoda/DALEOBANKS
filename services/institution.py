@@ -521,7 +521,9 @@ class DaleoBanks:
         Runs only what the declaration supports. A missing piece stops that
         stage and is reported rather than substituted.
         """
-        from services.media_operating_system import MediaOperatingSystemError
+        from services.media_operating_system import (
+            EDUCATIONAL_DISCLOSURE, MediaOperatingSystemError,
+        )
         from services.social_base import BaseSocialClient
 
         boot = self.bootstrap(session)
@@ -611,7 +613,7 @@ class DaleoBanks:
                 region=self.declaration.source_packet.get("region", "global"),
                 platform=platform,
                 text=content.thesis, claim_ids=[claim.id], source_ids=source_ids,
-                disclosure="AI-assisted. Educational only.",
+                disclosure=f"AI-assisted. {EDUCATIONAL_DISCLOSURE}",
             ).id
         steps.append({"step": "localize", "status": "OK", "artifacts": len(artifacts)})
 
