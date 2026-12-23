@@ -32,6 +32,20 @@ FEATURE_FLAGS = {"create_tweet": None, "upload_media": "ENABLE_MEDIA", "like": "
 GATED = object()
 
 
+# HTTP statuses where the platform's answer is itself proof that the write
+# did not take effect. Everything else after dispatch stays "unknown".
+_REFUSAL_STATUSES = frozenset({400, 401, 403, 404, 409, 422, 429})
+
+
+def _definite_refusal_status(exc: Exception) -> Optional[int]:
+    """The provider's HTTP status when ``exc`` is a definite 4xx rejection
+    from the platform (not a transport timeout, reset or 5xx), else None."""
+    if not isinstance(exc, getattr(tweepy, "HTTPException", ())):
+        return None
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if status in _REFUSAL_STATUSES else None
+
+
 def _remote_reference(value: Any) -> str | None:
     """Preserve an SDK identifier; never turn missing data into a success ID."""
     if type(value) is int:
@@ -349,7 +363,15 @@ class XClient:
                 return result
             except Exception as exc:
                 self._record_failure(endpoint)
-                if dispatched:
+                status = _definite_refusal_status(exc) if dispatched else None
+                if status is not None:
+                    # The platform answered with a definite rejection: nothing
+                    # was created. Record that distinctly from an unknown
+                    # outcome; the safety response is unchanged (disarm, spend
+                    # the grant, never retry).
+                    receipt("refused", f"provider_http_{status}")
+                    stop_after_failure("provider_refused")
+                elif dispatched:
                     unknown(type(exc).__name__)
                 else:
                     receipt("definitely_not_executed", "execution_reservation_unavailable_authority_consumed")
