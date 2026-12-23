@@ -59,6 +59,8 @@ def test_strong_unknown_topic_becomes_a_proposal_not_a_change(tmp_path):
     original_topics = list(experiments.arms["topic"])
 
     with get_db_session() as session:
+        from evidence_helpers import attested_result
+        attested_result(session, ledger=service.ledger)
         for i in range(4):
             session.add(Tweet(id=f"h{i}", text="x", kind="proposal",
                               topic="housing", j_score=0.8))
@@ -80,6 +82,8 @@ def test_only_approval_widens_the_arm_space(tmp_path):
     experiments = ExperimentsService()
 
     with get_db_session() as session:
+        from evidence_helpers import attested_result
+        attested_result(session, ledger=service.ledger)
         for i in range(3):
             session.add(Tweet(id=f"h{i}", text="x", kind="proposal",
                               topic="housing", j_score=0.9))

@@ -1,0 +1,341 @@
+{
+  "projection_only": true,
+  "canonical_runtime_records_imported": false,
+  "experiment_ref": "DB-ES-PROBE-20261129",
+  "trace_id": "74d2ed98-5e9c-587b-9bf4-b48fc9da2636",
+  "source_signal": "6bf30c0e-0e77-53cc-aff4-84a0dbb9e741",
+  "idea": "d4b68116-dedd-5aa4-ab4f-c73713d88ace",
+  "opportunity_packet": "0b3ab510-d54b-5c3d-8419-6e242c8c56f0",
+  "opportunity_decision": "pending",
+  "venture_assessment": "72b55732-a2f3-4109-98fb-3b6972e4ad92",
+  "underwriting_verdict": "defer",
+  "critic_outputs": [
+    {
+      "assumptions": [
+        "Source evidence strings and high confidence are unverified assertions"
+      ],
+      "claims_examined": [
+        "pain",
+        "buyer_and_user",
+        "urgency",
+        "alternatives",
+        "market_size"
+      ],
+      "confidence": 0.0,
+      "critic_type": "market_evidence",
+      "domain_findings": {
+        "alternatives": "No observed comparison with an existing substitute",
+        "buyer_and_user": "Buyer type and customer segment are labels, not confirmed buyers",
+        "market_size": "No market size is inferred from the number of evidence strings",
+        "pain": "2 supplied evidence strings; none independently verified",
+        "urgency": "Urgency is self-reported and does not establish a deadline"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Externally observed pain with source provenance and observation time",
+        "Buyer budget and user need verified separately",
+        "Comparison with existing alternatives",
+        "Observed urgency and a bounded reachable-market estimate"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "3e71e169414d9446b680edf7580d65b69abe7cc1d9e1c30be8ae0dbd302bba6e"
+      },
+      "recommended_tests": [
+        "Prepare one bounded hypothesis and capture substantive public response after human approval",
+        "Ask the operator to distinguish pain owner, user and budget owner using source receipts"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "high",
+      "status": "complete",
+      "unresolved_disagreements": []
+    },
+    {
+      "assumptions": [
+        "Engine default price, growth and ROI are diagnostic assumptions"
+      ],
+      "claims_examined": [
+        "pricing",
+        "acquisition_cost",
+        "gross_margin",
+        "servicing_cost",
+        "churn",
+        "cash_conversion_cycle",
+        "capital_requirements",
+        "sensitivity"
+      ],
+      "confidence": 0.0,
+      "critic_type": "unit_economics",
+      "domain_findings": {
+        "acquisition_cost": "No observed acquisition cost by channel",
+        "capital_requirements": "No bounded operating reserve or capital requirement established",
+        "cash_conversion_cycle": "Timing of costs and collections is unspecified",
+        "churn": "No cohort retention or renewal observations",
+        "gross_margin": "Price minus complete delivery cost remains unknown",
+        "pricing": "Proposed monetization is not a payment or willingness-to-pay result",
+        "sensitivity": "Modeled ROI cannot resolve price, conversion and servicing-cost uncertainty",
+        "servicing_cost": "Support time, refunds and recurring delivery cost are unmeasured"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Proposed monetization is not a payment or willingness-to-pay result",
+        "No observed acquisition cost by channel",
+        "Price minus complete delivery cost remains unknown",
+        "Support time, refunds and recurring delivery cost are unmeasured",
+        "No cohort retention or renewal observations",
+        "Timing of costs and collections is unspecified",
+        "No bounded operating reserve or capital requirement established",
+        "Modeled ROI cannot resolve price, conversion and servicing-cost uncertainty"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "e1a38117badeaf761accb6a1bdfe956182261b3c21f8c2796d098148250705f0"
+      },
+      "recommended_tests": [
+        "Prepare a zero-spend price/conversion/service-time sensitivity table before any commitment",
+        "Capture actual paid amount, delivery time and refunds only after separate approval"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "medium",
+      "status": "complete",
+      "unresolved_disagreements": []
+    },
+    {
+      "assumptions": [
+        "Audience interest does not imply purchase intent"
+      ],
+      "claims_examined": [
+        "first_users",
+        "channel_control",
+        "platform_dependency",
+        "trust_barrier",
+        "switching_cost",
+        "sales_cycle",
+        "audience_to_buyer_conversion"
+      ],
+      "confidence": 0.0,
+      "critic_type": "distribution",
+      "domain_findings": {
+        "audience_to_buyer_conversion": "Likes, reach and followers are not buyer conversion",
+        "channel_control": "No channel-owner permission or authentic account scope supplied",
+        "first_users": "An audience description does not demonstrate access to first users",
+        "platform_dependency": "Platform availability and terms remain external dependencies",
+        "sales_cycle": "Time from discovery to a credible commitment is unknown",
+        "switching_cost": "No observed reason to replace the present alternative",
+        "trust_barrier": "Credibility has not been measured with the intended audience"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Reachable intended audience in one authentic account lane",
+        "Observed substantive responses separated from low-quality engagement",
+        "Permission and channel-specific limits for one bounded test"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "68cf5938b7d3a13f8fe0d02d5e09404b4c6ca3a06a23df306e9a3b67625e4e5a"
+      },
+      "recommended_tests": [
+        "Prepare one voluntary public question with no DMs, scraping or automatic follow-up",
+        "Record zero responses and meaningful objections during a fixed observation window"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "medium",
+      "status": "complete",
+      "unresolved_disagreements": []
+    },
+    {
+      "assumptions": [
+        "This critic flags issues and requirements; it does not provide legal advice"
+      ],
+      "claims_examined": [
+        "regulated_products",
+        "financial_advice",
+        "licensing",
+        "consumer_protection",
+        "privacy",
+        "advertising_claims",
+        "jurisdiction"
+      ],
+      "confidence": 0.0,
+      "critic_type": "legal_regulatory",
+      "domain_findings": {
+        "advertising_claims": "Unsupported certainty requires removal or operator escalation",
+        "consumer_protection": "Audience claims and disclosures need review before publication",
+        "financial_advice": "Education only; no individualized advice, asset picks or income promises",
+        "jurisdiction": "Audience language does not establish the applicable jurisdiction",
+        "licensing": "No professional license or exemption is presumed",
+        "privacy": "No permission to export recipients or collect sensitive financial details",
+        "regulated_products": "Flagged products require qualified review; silence is not clearance"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Applicable jurisdiction and qualified review where regulated activity is involved"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "5f050a6e34194888f8c66df700479f11cdfc6ceb9d3d0a1ec051bd8ec5572423"
+      },
+      "recommended_tests": [
+        "Review exact proposed content, educational disclosure and account identity before requesting authority"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "medium",
+      "status": "complete",
+      "unresolved_disagreements": []
+    },
+    {
+      "assumptions": [
+        "Preparation is permitted; external execution requires a separate human decision"
+      ],
+      "claims_examined": [
+        "capabilities",
+        "dependency_concentration",
+        "permissions",
+        "founder_workload",
+        "operational_complexity",
+        "irreversible_commitments",
+        "sequencing"
+      ],
+      "confidence": 0.0,
+      "critic_type": "execution",
+      "domain_findings": {
+        "capabilities": "A proposed validation action is not demonstrated execution capability",
+        "dependency_concentration": "Model, platform and operator availability remain dependencies",
+        "founder_workload": "Review time and observation responsibilities must be bounded",
+        "irreversible_commitments": "No spend, deployment, outreach or commercial commitment is authorized",
+        "operational_complexity": "Prefer one account, one platform, one question and one observation window",
+        "permissions": "No grant exists in this assessment and this critic cannot create one",
+        "sequencing": "Prepare, request exact approval, then observe only after separately authorized execution"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Exact account, payload hash, observation owner and authorization request"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "c0542c264bd0d5235080ac7a1d23403322e98fc4153a9268d2db749083d9e01e"
+      },
+      "recommended_tests": [
+        "Rehearse the experiment with mocks and verify grant refusal before operator review"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "medium",
+      "status": "complete",
+      "unresolved_disagreements": []
+    },
+    {
+      "assumptions": [],
+      "claims_examined": [
+        "strongest_case_against",
+        "cheapest_disconfirming_test",
+        "kill_evidence",
+        "confidence_reducing_evidence",
+        "alternative_explanations"
+      ],
+      "confidence": 0.0,
+      "critic_type": "falsification",
+      "domain_findings": {
+        "alternative_explanations": "Selection effects, novelty, timing, existing trust or platform distribution can explain engagement",
+        "cheapest_disconfirming_test": "One bounded public question, followed by a complete fixed-window response record",
+        "confidence_reducing_evidence": "Zero substantive response, misunderstanding, or only generic applause",
+        "kill_evidence": "Trust harm, prohibited advice, or repeat evidence that no reachable audience has the hypothesized need",
+        "strongest_case_against": "The signal may be curiosity or agreement without a costly unsolved need"
+      },
+      "evidence_contradicting": [],
+      "evidence_supporting": [],
+      "kill_flags": [],
+      "missing_evidence": [
+        "Predeclared threshold, observation window and comparison baseline"
+      ],
+      "provenance": {
+        "evidence_refs": [
+          "sha256:7e0ffd0b5fce3f3cc2ac051d48a6384fb0a4d927efc913d7dbc91559734c01e6",
+          "sha256:518f5d34851aa918d7b68a600740a56004f001e089f1e0be679389652c74e7b7"
+        ],
+        "evidence_verified": false,
+        "execution_authority": false,
+        "input_sha256": "164f471423546bba70d3162d2101499524146d6819c9fb1fd39249b2580f49e5",
+        "method": "deterministic",
+        "prompt_sha256": "927565c643795e68ac851841bf67490556689b5feb2663b59673ec3dafbd1c86"
+      },
+      "recommended_tests": [
+        "Predeclare failure and inconclusive results and preserve all of them",
+        "Treat a single-arm probe as audience learning, not a causal comparison"
+      ],
+      "schema_version": "critic.v1",
+      "severity": "medium",
+      "status": "complete",
+      "unresolved_disagreements": [
+        "A single localized post cannot establish superiority over generic content without a comparison"
+      ]
+    }
+  ],
+  "validation_plan": {
+    "start": "Verified execution receipt with post ID, actual UTC publication time, exact account/platform and payload hash. An unknown external outcome must be reconciled; never publish again blindly.",
+    "schedule": "Passive observation at about 24 hours and 72 hours; exact end is receipt publication time +72h. No scheduled outbound interactions.",
+    "records": "Public post/reply references, observed UTC times, count snapshots, content hashes where captured, rubric coding and observation limitations. Preserve objections, zero response, contradictions, deletions and unavailable analytics.",
+    "storage": "Use the authorized private raw vault/ledger for actual evidence; this public repository contains templates only. No recipient export or audience contact list.",
+    "visibility": "If the post was published but observation is unavailable or the window incomplete, record inconclusive with the unavailable interval. Zero requires observed complete coverage at window close."
+  },
+  "approval_request": "9dd75931-fe09-5349-b29f-ef21f454633c",
+  "capability_grant": null,
+  "execution_receipt": null,
+  "validation_result": null,
+  "final_decision": null,
+  "loop_closed": false,
+  "missing_stages": [
+    "account_identity_verification",
+    "canonical_runtime_intake",
+    "exact_execution_scope",
+    "human_approval",
+    "capability_grant",
+    "execution_receipt",
+    "validation_result",
+    "external_outcome_evidence"
+  ]
+}

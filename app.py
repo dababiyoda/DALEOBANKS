@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, StrictBool
 
 from config import get_config, update_config
 from db.session import init_db, get_db_session
@@ -28,6 +28,7 @@ from db.models import *
 from services.persona_store import PersonaStore
 from services.admin_rate import AdminRateLimiter
 from services.analytics import AnalyticsService
+from services.system_status import build_system_status
 from services.kpi import KPIService
 from services.logging_utils import get_logger
 from services.multiplexer import SocialMultiplexer
@@ -42,8 +43,10 @@ from services.ledger import get_kill_switch, get_ledger
 from services.operator_line import get_operator_line, validate_twilio_signature
 from services.idea_refinery import IdeaRefinery
 from services.wealthmachine_client import get_wealthmachine_client
-from services.venture_protocol import validate_assessment_wire, LANE_POLICY
+from services.venture_protocol import LANE_POLICY, packet_status_for_assessment
 from services.account_registry import AccountRegistry, AccountRegistryError
+from services import onboarding
+from services.institution import DaleoBanks
 from services.media_operating_system import (
     MediaOperatingSystem,
     MediaOperatingSystemError,
@@ -149,6 +152,31 @@ class OperatorCommandRequest(BaseModel):
 class IdeaIntakeRequest(BaseModel):
     text: str
     refine: bool = True
+
+class OnboardingAccount(BaseModel):
+    platform: str
+    handle: str
+    language: str = "en"
+    owned: StrictBool = False
+
+
+class OnboardingSource(BaseModel):
+    title: str = ""
+    url: str = ""
+    publisher: str = ""
+    text: str = ""
+    source_class: str = "public_discussion"
+    checked: StrictBool = False
+    topic: str = ""
+    claim: str = ""
+
+
+class OnboardingRequest(BaseModel):
+    accounts: List[OnboardingAccount]
+    destination: str = ""
+    budget_ceiling: float = 0.0
+    source: Optional[OnboardingSource] = None
+
 
 class LaneRequest(BaseModel):
     name: str
@@ -268,6 +296,8 @@ class DailyNewsRequest(BaseModel):
     audiences: List[str]
 
 class ValidationResultRequest(BaseModel):
+    attest_external_evidence: StrictBool = False
+    idempotency_key: str = ""
     opportunity_packet_id: str
     venture_assessment_id: str = ""
     experiment_ref: str = ""
@@ -289,6 +319,8 @@ class ValidationResultRequest(BaseModel):
     causal_note: str = ""
     economic_result: str = ""
     trust_result: str = ""
+    objections: List[str] = []
+    qualitative_notes: str = ""
     next_decision: str = ""
     trace_id: str = ""
     metadata: Dict[str, Any] = {}
@@ -412,17 +444,14 @@ async def get_dashboard(_: RequestContext = Depends(get_request_context)):
             )
             
             # Get system status
-            status = {
-                "api_health": "healthy" if x_client and x_client.is_healthy() else "degraded",
-                "rate_limits": "good",
-                "ethics_guard": "active",
-                "memory_usage": "67.2 MB",
-                "uptime": runner.get_uptime() if hasattr(runner, 'get_uptime') else "Unknown",
-                "live_mode": config.LIVE,
-                "crisis_state": "PAUSED" if runner.crisis_service.is_paused() else "NORMAL",
-                "crisis_reason": runner.crisis_service.reason,
-            }
-            
+            status = build_system_status(
+                x_client=x_client,
+                config=config,
+                crisis_service=runner.crisis_service,
+                uptime=getattr(runner, "get_uptime", None),
+                scheduler_status=getattr(runner, "get_scheduler_status", None),
+            )
+
             # Get persona preview
             persona_preview = persona_store.get_current_persona()
             
@@ -445,7 +474,7 @@ async def get_dashboard(_: RequestContext = Depends(get_request_context)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/crisis")
-async def set_crisis(request: CrisisRequest):
+async def set_crisis(request: CrisisRequest, _: RequestContext = Depends(require_role("admin"))):
     """Toggle crisis mode manually from the dashboard."""
     if request.active:
         runner.crisis_service.activate(reason=request.reason or "manual_toggle")
@@ -466,6 +495,10 @@ async def issue_admin_token(request: TokenRequest):
     on every request.
     """
     import jwt as pyjwt
+
+    from services.security import secure_admin_config
+    if not secure_admin_config(config):
+        raise HTTPException(status_code=503, detail="Operator authentication is not securely configured")
 
     if not secrets.compare_digest(request.admin_token, config.ADMIN_TOKEN):
         logger.warning("Admin token exchange failed: invalid token")
@@ -494,22 +527,38 @@ async def _arming_preflight() -> Dict[str, Any]:
 
     Disarming is always unconditional; only the arm direction is gated.
     """
-    chain_ok, bad_seq = get_ledger().verify_chain()
-    breaker_clear = not runner.heartbeat.breaker_tripped
-    credentials_ok = await x_client.verify_credentials()
-
-    checks = {
-        "ledger_chain": chain_ok,
-        "breaker_clear": breaker_clear,
-        "x_credentials": credentials_ok,
-    }
-    if not chain_ok:
-        checks["ledger_chain_broken_at"] = bad_seq
-    return {"passed": all(v for k, v in checks.items() if isinstance(v, bool)), "checks": checks}
+    checks = {}
+    try:
+        checks["x_credentials"] = await x_client.verify_credentials()
+    except Exception:
+        logger.exception("Arming credentials state unavailable")
+        checks["x_credentials"] = None
+    try:
+        if os.path.getsize(get_ledger().path) == 0 or not get_ledger().entries():
+            raise OSError("ledger has no durable history")
+        chain_ok, bad_seq = get_ledger().verify_chain()
+        checks["ledger_chain"] = chain_ok
+        if chain_ok is False:
+            checks["ledger_chain_broken_at"] = bad_seq
+    except Exception:
+        logger.exception("Arming ledger state unavailable")
+        checks["ledger_chain"] = None
+    for name, read in {
+        "breaker_clear": lambda: runner.heartbeat.breaker_tripped is False,
+        "crisis_clear": lambda: runner.crisis_service.is_paused() is False,
+        "constitution_clear": lambda: get_ledger().replay("constitutional_violation") == [],
+    }.items():
+        try:
+            checks[name] = read()
+        except Exception:
+            logger.exception("Arming safety state unavailable: %s", name)
+            checks[name] = None
+    mandatory = ("ledger_chain", "breaker_clear", "x_credentials", "crisis_clear", "constitution_clear")
+    return {"passed": all(checks.get(name) is True for name in mandatory), "checks": checks}
 
 
 @app.post("/api/toggle")
-async def toggle_live_mode(request: ToggleRequest):
+async def toggle_live_mode(request: ToggleRequest, context: RequestContext = Depends(require_role("admin"))):
     """Toggle LIVE mode. Arming requires a preflight; disarming never does."""
     try:
         if request.live:
@@ -524,8 +573,11 @@ async def toggle_live_mode(request: ToggleRequest):
                         "checks": preflight["checks"],
                     },
                 )
-            get_kill_switch().set_armed(True, reason="manual_arm")
-            get_ledger().record("armed", {"checks": preflight["checks"]})
+            if not isinstance(context, RequestContext) or "admin" not in context.roles:
+                raise HTTPException(status_code=403, detail="Authenticated human arming required")
+            get_kill_switch().set_armed(True, reason="manual_arm", operator_identity=context.subject)
+            get_ledger().record("armed", {"checks": preflight["checks"], "operator": context.subject,
+                                          "trace_id": context.request_id})
         else:
             get_kill_switch().set_armed(False, reason="manual_disarm")
 
@@ -538,10 +590,15 @@ async def toggle_live_mode(request: ToggleRequest):
         logger.info(f"LIVE mode {'activated' if config.LIVE else 'paused'}")
         return {"live": config.LIVE}
     except HTTPException:
+        if request.live:
+            update_config(LIVE=False)
         raise
     except Exception as e:
-        logger.error(f"Toggle error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # A receipt, state update or dashboard failure cannot leave a partly
+        # completed arming ceremony active. Fresh human authorization is needed.
+        update_config(LIVE=False)
+        logger.exception("Toggle failed; system disarmed")
+        raise HTTPException(status_code=500, detail="Arming ceremony failed; system disarmed") from e
 
 
 @app.post("/api/breaker/reset")
@@ -554,7 +611,7 @@ async def reset_heartbeat_breaker(_: RequestContext = Depends(require_role("admi
     }
 
 @app.post("/api/mode")
-async def set_goal_mode(request: ModeRequest):
+async def set_goal_mode(request: ModeRequest, _: RequestContext = Depends(require_role("admin"))):
     """Set goal mode (FAME/MONETIZE)"""
     try:
         if request.mode not in ["FAME", "MONETIZE"]:
@@ -575,7 +632,7 @@ async def set_goal_mode(request: ModeRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/propose")
-async def trigger_proposal():
+async def trigger_proposal(_: RequestContext = Depends(require_role("admin"))):
     """Trigger immediate proposal generation"""
     try:
         if not config.LIVE:
@@ -599,7 +656,7 @@ async def trigger_proposal():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/note")
-async def add_note(request: NoteRequest):
+async def add_note(request: NoteRequest, _: RequestContext = Depends(require_role("admin"))):
     """Add improvement note"""
     try:
         with get_db_session() as session:
@@ -622,7 +679,7 @@ async def add_note(request: NoteRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/redirect")
-async def create_redirect(request: RedirectRequest):
+async def create_redirect(request: RedirectRequest, _: RequestContext = Depends(require_role("admin"))):
     """Create tracked redirect link"""
     try:
         with get_db_session() as session:
@@ -840,12 +897,12 @@ async def decide_goal_proposal(
 
 
 @app.get("/api/operator/requests")
-async def list_operator_requests(status_filter: str = "pending", _: RequestContext = Depends(get_request_context)):
+async def list_operator_requests(status_filter: str = "pending", _: RequestContext = Depends(require_role("admin"))):
     """The operator's approval inbox: ranked (P1 first, then oldest),
     capped so founder attention is a protected resource, expiring so
     silence never becomes consent. Overflow is batched, never approved."""
     try:
-        max_active = int(os.getenv("MAX_ACTIVE_APPROVALS", "10"))
+        max_active = max(1, min(100, int(os.getenv("MAX_ACTIVE_APPROVALS", "10"))))
         with get_db_session() as session:
             get_operator_line().sweep_expired(session)
             requests = (
@@ -866,7 +923,8 @@ async def list_operator_requests(status_filter: str = "pending", _: RequestConte
             latencies = sorted(
                 (r.decided_at - r.created_at).total_seconds() for r in decided
             )
-            median_latency = latencies[len(latencies) // 2] if latencies else None
+            import statistics
+            median_latency = statistics.median(latencies) if latencies else None
 
             return {
                 "count": len(active),
@@ -898,13 +956,14 @@ async def list_operator_requests(status_filter: str = "pending", _: RequestConte
 @app.post("/api/operator/command")
 async def operator_command(
     request: OperatorCommandRequest,
-    _: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_role("admin")),
 ):
     """Run an operator command (YES/NO/EDIT/WHY/HOLD/FREEZE/NEWS/INTERVIEW/
     OPINION) from the dashboard."""
     try:
         with get_db_session() as session:
-            result = get_operator_line().handle_command(session, request.command, via="dashboard")
+            result = get_operator_line().handle_command(session, request.command, via="dashboard",
+                                                       operator_identity=context.subject)
         return result
     except Exception as e:
         logger.error(f"Operator command error: {e}")
@@ -919,7 +978,10 @@ async def operator_sms_webhook(request: Request):
     from urllib.parse import parse_qs
 
     raw = (await request.body()).decode("utf-8", errors="replace")
-    params = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+    parsed = parse_qs(raw, keep_blank_values=True)
+    if len(raw) > 65536 or any(len(values) != 1 for values in parsed.values()):
+        raise HTTPException(status_code=422, detail="Ambiguous or oversized operator message")
+    params = {k: v[0] for k, v in parsed.items()}
 
     url = os.getenv("TWILIO_WEBHOOK_URL") or str(request.url)
     signature = request.headers.get("X-Twilio-Signature", "")
@@ -934,13 +996,23 @@ async def operator_sms_webhook(request: Request):
         get_ledger().record("operator_sms_rejected", {"reason": "unknown_sender"})
         raise HTTPException(status_code=403, detail="Unknown sender")
 
+    from services.operator_message_state import claim_signed_message
+    try:
+        claim_signed_message(get_ledger(), params)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Operator message replay state unavailable")
+        raise HTTPException(status_code=503, detail="Operator message state unavailable") from exc
+
     with get_db_session() as session:
-        result = get_operator_line().handle_command(session, params.get("Body", ""), via="sms")
+        get_operator_line().handle_command(session, params.get("Body", ""), via="sms",
+                                          operator_identity="admin")
 
     from fastapi.responses import Response as PlainResponse
-    from xml.sax.saxutils import escape
 
-    twiml = f"<?xml version='1.0' encoding='UTF-8'?><Response><Message>{escape(result['reply'])}</Message></Response>"
+    # A webhook acknowledgment is not permission to send an outbound SMS.
+    twiml = "<?xml version='1.0' encoding='UTF-8'?><Response/>"
     return PlainResponse(content=twiml, media_type="application/xml")
 
 
@@ -1166,16 +1238,15 @@ async def send_to_wealthmachine(packet_id: str, _: RequestContext = Depends(requ
             client = get_wealthmachine_client()
             assessment = client.evaluate(packet)
             session.add(assessment)
-            if assessment.execution_class == "SIMULATION":
-                packet.status = "simulated"
-            elif assessment.evidence_class == "EXTERNAL_ASSESSMENT":
-                packet.status = "assessed"
-            else:
-                packet.status = "assessment_received_unverified"
+            # One rule, owned by venture_protocol. This call site used to
+            # decide on evidence_class alone, which would mark a packet
+            # "assessed" for an assessment the client itself labels
+            # non-authoritative.
+            packet.status = packet_status_for_assessment(assessment)
             actions = client.assessment_to_actions(session, assessment, packet, get_operator_line())
-        from services.venture_protocol import assessment_to_wire
+        from services.venture_protocol import assessment_to_view
         return {
-            "assessment": assessment_to_wire(assessment),
+            "assessment": assessment_to_view(assessment),
             "mode": client.mode,
             "execution_class": assessment.execution_class,
             "external_wmi_execution": assessment.external_execution,
@@ -1194,54 +1265,26 @@ async def receive_assessment(
     payload: Dict[str, Any],
     _: RequestContext = Depends(require_any_role(["admin", "service"])),
 ):
-    """Inbound VentureAssessment push (validated wire contract)."""
+    """Diagnostic-only retired callback; no push payload can enter the corpus.
+
+    The supported HTTP path verifies the signed response in
+    WealthMachineClient.evaluate. JWT admission alone does not authenticate an
+    assessment. A separate signed, durable callback contract would be required
+    before push intake can return; retaining this route does not grant one.
+    """
     try:
-        validate_assessment_wire(payload)
-        with get_db_session() as session:
-            packet = session.query(OpportunityPacket).filter(
-                lambda p: p.id == payload["opportunity_packet_id"]
-            ).first()
-            if packet is None:
-                raise HTTPException(status_code=404, detail="Unknown opportunity_packet_id")
-            assessment = VentureAssessment(
-                opportunity_packet_id=payload["opportunity_packet_id"],
-                go_no_go=payload["go_no_go"],
-                opportunity_score=float(payload.get("opportunity_score") or 0.0),
-                risk_level=str(payload.get("risk_level") or "medium"),
-                legal_readiness=str(payload.get("legal_readiness") or "unreviewed"),
-                pricing_hypothesis=str(payload.get("pricing_hypothesis") or ""),
-                validation_plan=list(payload.get("validation_plan") or []),
-                recommended_next_action=str(payload.get("recommended_next_action") or ""),
-                requires_human_approval=True,
-                reasons=list(payload.get("reasons") or []),
-                cases=list(payload.get("cases") or []),
-                # This push route validates the contract and caller role but
-                # does not yet prove the remote runtime identity.  Keep it
-                # visibly unverified until signed WMI attestation exists.
-                execution_class="INBOUND_CONTRACT",
-                evidence_class="EXTERNAL_UNVERIFIED",
-                external_execution=False,
-            )
-            session.add(assessment)
-            packet.status = "assessment_received_unverified"
-            actions = get_wealthmachine_client().assessment_to_actions(
-                session, assessment, packet, get_operator_line()
-            )
-        get_ledger().record("venture_assessment", {
-            "packet_id": packet.id, "go_no_go": assessment.go_no_go, "mode": "push",
-            "execution_class": assessment.execution_class,
-            "evidence_class": assessment.evidence_class,
-            "external_execution": assessment.external_execution,
+        get_ledger().record("bridge_callback_rejected", {
+            "route": "/api/wealthmachine/assessments/receive",
+            "reason": "unsupported_push_transport",
         })
-        return {"success": True, "assessment_id": assessment.id,
-                "approval_request_id": actions["approval_request"].id}
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        logger.error(f"Assessment receive error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Unable to record rejected assessment callback")
+        raise HTTPException(status_code=503, detail="Rejection receipt unavailable")
+    raise HTTPException(status_code=410, detail={
+        "code": "assessment_push_disabled",
+        "reason": "Push assessment intake has no supported signed transport contract",
+        "supported_path": "Approved packet evaluation with a verified signed HTTP response",
+    })
 
 
 @app.get("/api/assessments")
@@ -1253,9 +1296,9 @@ async def list_assessments(_: RequestContext = Depends(get_request_context)):
             .order_by(lambda a: a.created_at, descending=True)
             .all()
         )
-        from services.venture_protocol import assessment_to_wire
+        from services.venture_protocol import assessment_to_view
         return {"count": len(assessments),
-                "assessments": [assessment_to_wire(a) for a in assessments]}
+                "assessments": [assessment_to_view(a) for a in assessments]}
 
 
 class WorkCheckRequest(BaseModel):
@@ -1265,7 +1308,7 @@ class WorkCheckRequest(BaseModel):
 
 @app.post("/api/policy/work-check")
 async def check_work_policy(
-    request: WorkCheckRequest, _: RequestContext = Depends(get_request_context)
+    request: WorkCheckRequest, _: RequestContext = Depends(require_role("admin"))
 ):
     """The anti-cathedral rule, executable: may this work proceed given the
     state of the external-evidence window? Decisions are ledgered."""
@@ -1299,6 +1342,12 @@ class CapabilityGrantRequest(BaseModel):
     evidence_refs: List[str] = []
     rollback_note: str = ""
     trace_id: str = ""
+    platform: str = ""
+    resource_type: str = ""
+    account_id: str = ""
+    target: str = ""
+    payload_sha256: str = ""
+    currency: str = ""
 
 class GrantRevokeRequest(BaseModel):
     reason: str = ""
@@ -1311,6 +1360,10 @@ def _grant_to_dict(g: CapabilityGrant) -> Dict[str, Any]:
         "approver_identity": g.approver_identity,
         "action_type": g.action_type, "exact_action": g.exact_action,
         "resource": g.resource, "account_lane_id": g.account_lane_id,
+        "resource_type": g.resource_type, "platform": g.platform,
+        "account_id": g.account_id, "target": g.target,
+        "payload_sha256": g.payload_sha256, "scope_digest": g.scope_digest,
+        "status": g.status, "not_before": g.not_before.isoformat() if g.not_before else None,
         "named_targets": g.named_targets, "max_cost": g.max_cost,
         "currency": g.currency, "maximum_uses": g.maximum_uses,
         "uses_consumed": g.uses_consumed,
@@ -1327,12 +1380,13 @@ def _grant_to_dict(g: CapabilityGrant) -> Dict[str, Any]:
 @app.post("/api/capability-grants")
 async def create_capability_grant(
     request: CapabilityGrantRequest,
-    _: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_role("admin")),
 ):
     """Mint a single-purpose, expiring capability from an APPROVED request.
     Grants never widen standing autonomy: exact action, exact resource,
     bounded uses, bounded window. Everything is ledgered."""
     from services.capability import CapabilityError, get_capability_service
+    from services.draft_execution import grant_metadata_for
     try:
         with get_db_session() as session:
             grant = get_capability_service().mint_from_approval(
@@ -1341,6 +1395,9 @@ async def create_capability_grant(
                 request.action_type,
                 request.exact_action,
                 request.resource,
+                approver_identity=context.subject,
+                # A publish grant for a draft pins that draft's exact text.
+                metadata=grant_metadata_for(session, request.action_type, request.resource),
                 account_lane_id=request.account_lane_id,
                 named_targets=request.named_targets,
                 max_cost=request.max_cost,
@@ -1349,6 +1406,9 @@ async def create_capability_grant(
                 evidence_refs=request.evidence_refs,
                 rollback_note=request.rollback_note,
                 trace_id=request.trace_id,
+                platform=request.platform, resource_type=request.resource_type,
+                account_id=request.account_id, target=request.target,
+                payload_sha256=request.payload_sha256, currency=request.currency,
             )
         return {"success": True, "grant": _grant_to_dict(grant)}
     except CapabilityError as e:
@@ -1396,112 +1456,47 @@ async def revoke_capability_grant(
 @app.post("/api/validation-results")
 async def record_validation_result(
     request: ValidationResultRequest,
-    context: RequestContext = Depends(require_role("admin")),
+    context: RequestContext = Depends(require_any_role(["admin", "evidence_service"])),
 ):
     """Record what the world said. The terminal object of the loop: only
     externally observed outcomes become institutional truth, and they are
     ledgered before anything treats them as such. Negative results are
     first-class — zero response is a completed observation."""
-    from services.prompt_firewall import get_firewall
-    from services.venture_protocol import (
-        ALLOWED_EVIDENCE_TIERS, ALLOWED_RESULT_CLASSIFICATIONS,
-    )
+    from services.validation_results import ResultIntakeError, attest_result_intake, record_result, qualifies_as_external
 
-    if request.result_classification not in ALLOWED_RESULT_CLASSIFICATIONS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"result_classification must be one of {sorted(ALLOWED_RESULT_CLASSIFICATIONS)}",
+    try:
+        if (not isinstance(context, RequestContext)
+                or not any(role in context.roles for role in ("admin", "evidence_service"))):
+            raise ResultIntakeError("Authenticated evidence intake access required", 403)
+        data = request.model_dump(exclude={"attest_external_evidence"})
+        receipt = (attest_result_intake(data, context=context, ledger=get_ledger())
+                   if request.attest_external_evidence else "")
+        with get_db_session() as session:
+            result, duplicate = record_result(
+                session, data, operator=context.subject, ledger=get_ledger(),
+                operator_attestation_receipt=receipt,
+            )
+    except ResultIntakeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    # Learning is an internal read-model update, never a follow-up action.
+    # The selector rechecks the canonical result, receipt, health and exact arm.
+    arm = (result.metadata or {}).get("learning_arm")
+    if not duplicate and isinstance(arm, str):
+        reward = {"success": 1.0, "mixed": 0.5}.get(result.result_classification, 0.0)
+        runner.selector.record_outcome(
+            {"validation_result_id": result.id, "goal_j_without_fame": reward}, arm=arm,
         )
-    if request.evidence_tier not in ALLOWED_EVIDENCE_TIERS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"evidence_tier must be one of {sorted(ALLOWED_EVIDENCE_TIERS)}",
-        )
-    if not (0.0 <= request.evidence_quality <= 1.0):
-        raise HTTPException(status_code=422, detail="evidence_quality must be within [0, 1]")
-
-    firewall = get_firewall()
-    with get_db_session() as session:
-        packet = session.query(OpportunityPacket).filter(
-            lambda p: p.id == request.opportunity_packet_id
-        ).first()
-        if packet is None:
-            raise HTTPException(status_code=422, detail="Unknown opportunity_packet_id")
-        if request.venture_assessment_id:
-            assessment = session.query(VentureAssessment).filter(
-                lambda a: a.id == request.venture_assessment_id
-            ).first()
-            if assessment is None:
-                raise HTTPException(status_code=422, detail="Unknown venture_assessment_id")
-
-        result = ValidationResult(
-            opportunity_packet_id=request.opportunity_packet_id,
-            venture_assessment_id=request.venture_assessment_id,
-            experiment_ref=request.experiment_ref,
-            capability_grant_id=request.capability_grant_id,
-            account_lane_id=request.account_lane_id,
-            validation_type=request.validation_type,
-            hypothesis=firewall.sanitize(request.hypothesis).strip(),
-            intervention=firewall.sanitize(request.intervention).strip(),
-            observation_window_start=request.observation_window_start,
-            observation_window_end=request.observation_window_end,
-            success_threshold=request.success_threshold,
-            failure_threshold=request.failure_threshold,
-            measured_outcomes=request.measured_outcomes,
-            raw_evidence_refs=[firewall.sanitize(r).strip() for r in request.raw_evidence_refs],
-            evidence_tier=request.evidence_tier,
-            evidence_quality=request.evidence_quality,
-            confounders=[firewall.sanitize(c).strip() for c in request.confounders],
-            result_classification=request.result_classification,
-            causal_note=firewall.sanitize(request.causal_note).strip(),
-            economic_result=request.economic_result,
-            trust_result=request.trust_result,
-            next_decision=firewall.sanitize(request.next_decision).strip(),
-            recorded_by=getattr(context, "subject", "") or "admin",
-            trace_id=request.trace_id,
-            metadata=request.metadata,
-        )
-        session.add(result)
-        session.commit()
-    # Ledgered before it is treated as institutional truth.
-    get_ledger().record("validation_result_recorded", {
-        "id": result.id,
-        "opportunity_packet_id": result.opportunity_packet_id,
-        "result_classification": result.result_classification,
-        "evidence_tier": result.evidence_tier,
-        "evidence_quality": result.evidence_quality,
-    })
-    return {"success": True, "id": result.id,
-            "result_classification": result.result_classification}
+    return {"success": True, "id": result.id, "duplicate": duplicate,
+            "result_classification": result.result_classification,
+            "provenance_status": result.provenance_status,
+            "qualifies_external": qualifies_as_external(result, get_ledger())}
 
 
 def _validation_result_to_dict(r: ValidationResult) -> Dict[str, Any]:
-    return {
-        "id": r.id, "schema_version": r.schema_version,
-        "opportunity_packet_id": r.opportunity_packet_id,
-        "venture_assessment_id": r.venture_assessment_id,
-        "experiment_ref": r.experiment_ref,
-        "capability_grant_id": r.capability_grant_id,
-        "account_lane_id": r.account_lane_id,
-        "validation_type": r.validation_type,
-        "hypothesis": r.hypothesis, "intervention": r.intervention,
-        "observation_window_start": r.observation_window_start,
-        "observation_window_end": r.observation_window_end,
-        "success_threshold": r.success_threshold,
-        "failure_threshold": r.failure_threshold,
-        "measured_outcomes": r.measured_outcomes,
-        "raw_evidence_refs": r.raw_evidence_refs,
-        "evidence_tier": r.evidence_tier,
-        "evidence_quality": r.evidence_quality,
-        "confounders": r.confounders,
-        "result_classification": r.result_classification,
-        "causal_note": r.causal_note,
-        "economic_result": r.economic_result,
-        "trust_result": r.trust_result,
-        "next_decision": r.next_decision,
-        "recorded_by": r.recorded_by, "trace_id": r.trace_id,
-        "created_at": r.created_at.isoformat(),
-    }
+    from dataclasses import asdict
+    result = asdict(r)
+    result["created_at"] = r.created_at.isoformat()
+    return result
 
 
 @app.get("/api/validation-results")
@@ -1532,9 +1527,12 @@ async def list_decision_episodes(_: RequestContext = Depends(get_request_context
     from services.decision_episode import list_episodes
     with get_db_session() as session:
         episodes = list_episodes(session)
-        closed = sum(1 for e in episodes if e["loop_closed"])
+        # Only loops closed against the outside world count; shadow
+        # rehearsals are reported apart so they cannot inflate the rate.
+        closed = sum(1 for e in episodes if e["externally_closed"])
         return {
             "count": len(episodes), "closed": closed,
+            "shadow_closed": sum(1 for e in episodes if e["shadow_only"]),
             "loop_closure_rate": (closed / len(episodes)) if episodes else 0.0,
             "episodes": episodes,
         }
@@ -1864,6 +1862,54 @@ async def decide_media_draft(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class DraftExecuteRequest(BaseModel):
+    capability_grant_id: str
+
+
+@app.post("/api/media/drafts/{draft_id}/execute")
+async def execute_media_draft(
+    draft_id: str, request: DraftExecuteRequest,
+    _: RequestContext = Depends(require_role("admin")),
+):
+    """Publish one approved draft under one grant. The grant must pin the
+    draft's exact current text; the publication crosses the gated publish
+    seam, which validates and consumes the grant. With LIVE off, or any
+    authority check failing, the result is a recorded dry run."""
+    from services.draft_execution import DraftExecutionError, execute_approved_draft
+    try:
+        with get_db_session() as session:
+            record = await execute_approved_draft(session, draft_id, request.capability_grant_id)
+        return {"success": True, **record}
+    except DraftExecutionError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.get("/api/onboarding")
+async def onboarding_status(_: RequestContext = Depends(get_request_context)):
+    """Setup progress and the machine map. Echoes no answer."""
+    return onboarding.status()
+
+
+@app.get("/api/onboarding/answers")
+async def onboarding_answers(_: RequestContext = Depends(require_role("admin"))):
+    return onboarding.answers()
+
+
+@app.post("/api/onboarding")
+async def save_onboarding(
+    request: OnboardingRequest, _: RequestContext = Depends(require_role("admin")),
+):
+    """Save setup and register each account in shadow mode. Authorizes nothing."""
+    try:
+        declaration = onboarding.save(request.model_dump())
+        with get_db_session() as session:
+            DaleoBanks(declaration).bootstrap(session)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    get_ledger().record("onboarding_saved", {"accounts": len(declaration.accounts)})
+    return onboarding.status()
+
+
 @app.get("/api/lanes")
 async def list_lanes(_: RequestContext = Depends(get_request_context)):
     with get_db_session() as session:
@@ -1996,47 +2042,13 @@ async def health_check():
 
 @app.get("/api/health/safety")
 async def health_safety(_: RequestContext = Depends(require_role("admin"))):
-    """Authenticated safe-runtime status: is the agent armed, is crisis
-    pause active, is the decision ledger chain intact. Reads only. If a
-    state can't be read, report the uncertainty rather than a false
-    all-clear.
+    """Admin-only read. Known unsafe wins; unavailable state is unknown.
 
-    ``ok`` means only "this endpoint answered". ``safe_to_operate`` is the
-    derived control-plane verdict: true when every safety state is readable
-    and the ledger chain is intact; false when the ledger is broken; null
-    when any state is unknown. Crisis pause does NOT make the system
-    unsafe — a working pause is protection functioning — so it is reported
-    alongside, never folded into the verdict silently."""
-    config = get_config()
-    try:
-        crisis_paused = bool(runner.crisis_service.is_paused())
-        crisis_reason = runner.crisis_service.reason
-    except Exception as exc:
-        logger.warning(f"health_safety: crisis state unreadable: {exc}")
-        crisis_paused, crisis_reason = None, "unavailable"
-    try:
-        ledger_ok, broken_at = get_ledger().verify_chain()
-    except Exception as exc:
-        logger.warning(f"health_safety: ledger state unreadable: {exc}")
-        ledger_ok, broken_at = None, None
-
-    if crisis_paused is None or ledger_ok is None:
-        safe_to_operate = None  # unknown is reported as unknown
-    elif ledger_ok is False:
-        safe_to_operate = False  # untrustworthy control plane
-    else:
-        safe_to_operate = True
-
-    return {
-        "ok": True,
-        "timestamp": datetime.now(UTC).isoformat(),
-        "safe_to_operate": safe_to_operate,
-        "live": bool(config.LIVE),
-        "crisis_paused": crisis_paused,
-        "crisis_reason": crisis_reason,
-        "ledger_ok": ledger_ok,
-        "ledger_broken_at": broken_at,
-    }
+    ``ok`` is endpoint liveness. ``safe_to_operate`` is never authority.
+    """
+    from services.runtime_safety import read_runtime_safety
+    return read_runtime_safety(crisis=runner.crisis_service, clients={"x": runner.x_client},
+                               heartbeat=runner.heartbeat)
 
 # Reflection / learned-mind endpoints
 @app.get("/api/reflections")

@@ -141,6 +141,10 @@ def test_mock_wealthmachine_returns_valid_assessment(tmp_path, monkeypatch):
     # Wire round-trip stays valid.
     from services.venture_protocol import assessment_to_wire
     validate_assessment_wire(assessment_to_wire(assessment))
+    # The wire is closed to local provenance; every surface people read keeps it.
+    from services.venture_protocol import assessment_to_view
+    assert "execution_class" not in assessment_to_wire(assessment)
+    assert assessment_to_view(assessment)["execution_class"] == "SIMULATION"
 
 
 def test_go_defer_kill_behavior(tmp_path):
@@ -149,12 +153,13 @@ def test_go_defer_kill_behavior(tmp_path):
     client = WealthMachineClient(ledger=ledger)
 
     strong = OpportunityPacket(
+        observed_pain="Teams need practical workshop instruction",
         evidence=["e1", "e2", "e3"], urgency="high",
         possible_offer="workshop", monetization_paths=["paid workshop"],
     )
-    weak = OpportunityPacket(evidence=["one reply"], urgency="low")
-    risky = OpportunityPacket(evidence=["e1"], risk_flags=["legal_risk"])
-    unknown = OpportunityPacket(evidence=[])
+    weak = OpportunityPacket(observed_pain="A team needs help", evidence=["one reply"], urgency="low")
+    risky = OpportunityPacket(observed_pain="A regulated need requires review", evidence=["e1"], risk_flags=["legal_risk"])
+    unknown = OpportunityPacket(observed_pain="An unvalidated need", evidence=[])
 
     assert client.evaluate(strong).go_no_go == "go"
     assert client.evaluate(weak).go_no_go == "defer"

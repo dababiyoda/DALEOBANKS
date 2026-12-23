@@ -140,6 +140,10 @@ class DigestService:
         Topics that repeatedly earn strong J-scores but are not in the arm
         space become proposals. Approval is required before the optimizer
         may ever sample them."""
+        from services.evidence_policy import evaluate_work
+        if not evaluate_work(session, "internal_expansion", description="propose new experiment arms",
+                             trace_id="experiment-proposals", ledger=self.ledger)["allowed"]:
+            return []
         proposals: List[ExperimentProposal] = []
         try:
             known_topics = set(experiments_service.arms.get("topic", []))
@@ -186,6 +190,10 @@ class DigestService:
     def apply_approved_experiments(self, session: Any, experiments_service: Any) -> int:
         """Fold human-approved proposals into the arm space. Only approvals
         widen what the optimizer may explore."""
+        from services.evidence_policy import evaluate_work
+        if not evaluate_work(session, "internal_expansion", description="apply approved experiment arms",
+                             trace_id="experiment-promotion", ledger=self.ledger)["allowed"]:
+            return 0
         applied = 0
         try:
             approved = (

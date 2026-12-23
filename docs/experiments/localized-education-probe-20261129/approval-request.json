@@ -1,0 +1,56 @@
+{
+  "id": "9dd75931-fe09-5349-b29f-ef21f454633c",
+  "code": "ES01",
+  "kind": "publish",
+  "priority": "P2",
+  "summary": "Review one Spanish finance-education post; identity/window preflight blocked",
+  "payload": {
+    "experiment_ref": "DB-ES-PROBE-20261129",
+    "draft_id": "b2b0c894-d5ba-5ae3-8c1f-93729500de23",
+    "opportunity_packet_id": "0b3ab510-d54b-5c3d-8419-6e242c8c56f0",
+    "execution_scope": null,
+    "scope_template": {
+      "action_type": "publish_post",
+      "resource_type": "media_draft",
+      "resource": "b2b0c894-d5ba-5ae3-8c1f-93729500de23",
+      "platform": "x",
+      "account_lane_id": null,
+      "account_id": null,
+      "target": null,
+      "payload_sha256": "34c9b81c0cea5bb6623a1c611b35dc4d5206043fe8781d81e72d1a98514b61ff",
+      "maximum_uses": 1,
+      "max_cost": 0.0,
+      "currency": "USD",
+      "valid_from": null,
+      "expires_at": null,
+      "trace_id": "74d2ed98-5e9c-587b-9bf4-b48fc9da2636"
+    },
+    "cost_attestation": null,
+    "proposed_handle": "@DaLeoBanks",
+    "content_sha256": "d644e60f8f96463a9f7a2f19bd08588fcd0e4a231ada49a6e70c8e5bd8b953a5",
+    "payload_sha256": "34c9b81c0cea5bb6623a1c611b35dc4d5206043fe8781d81e72d1a98514b61ff",
+    "execution_payload": {
+      "text": "La libertad financiera también es poder decir no. Un fondo para imprevistos puede evitar que una urgencia se vuelva deuda. Con ingresos ajustados, cuesta. Sin datos personales: ¿qué dificulta crear ese colchón? Educación general; no asesoría financiera.",
+      "kind": "post",
+      "in_reply_to": null,
+      "quote_to": null,
+      "media_ids": []
+    },
+    "blocking_prerequisites": [
+      "Existing authentic account ownership and numeric X account ID unverified",
+      "Existing registered account-lane ID not designated",
+      "Exact UTC one-use execution window not selected",
+      "Live adapter readiness not verified",
+      "Exact human cost attestation and verified zero incremental pricing reference missing"
+    ]
+  },
+  "rationale": "Observe voluntary public learning signals; a single post cannot prove localization superiority.",
+  "strongest_objection": "A single post on an account with unverified reach cannot show that localization caused learning or outperformed generic content. A discussion of saving can sound dismissive when income does not cover essentials; preserve that objection as learning, not audience failure.",
+  "status": "pending",
+  "created_at": "2026-11-29T23:58:04+00:00",
+  "expires_at": "2026-12-02T23:58:04+00:00",
+  "decided_at": null,
+  "decided_via": null,
+  "approved_digest": "",
+  "decided_by": ""
+}
