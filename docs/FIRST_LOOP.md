@@ -148,6 +148,7 @@ delegated:
 2. **Approve EXPERIMENT-001**, the single educational post specified in
    `docs/EXPERIMENT_001.md`.
 3. **Decide whether to run the paid pilot.** If it goes ahead, the landing
-   page, payment and delivery steps (rows 2–4) are performed by a human.
+   page, payment and delivery steps (rows 2–4) are performed by a human. The
+   product draft, page text, handoffs and measures are in `docs/pilot/PILOT-001/`.
 
 Nothing in this repository arms itself.
