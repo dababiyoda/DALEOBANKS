@@ -308,11 +308,13 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
     import threading
     client, ledger, _ = boundary
     grant = issue("post", boundary)
+    dispatched = threading.Event()
     release = threading.Event()
     completed = threading.Event()
     original_result = client._transport.result
     def held_result(kind, payload):
         value = original_result(kind, payload)
+        dispatched.set()
         release.wait(1)
         completed.set()
         return value
@@ -321,6 +323,14 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
     async def short_timeout(**kwargs):
         return await execute(**kwargs, timeout=0.02)
     monkeypatch.setattr(client, "_execute_write", short_timeout)
+    # Start the clock once the transport holds the request. Otherwise a slow
+    # machine times out during authorization and never tests an in-flight call.
+    wait_for = asyncio.wait_for
+    async def wait_for_after_dispatch(awaitable, timeout):
+        task = asyncio.ensure_future(awaitable)
+        await asyncio.to_thread(dispatched.wait, 10)
+        return await wait_for(task, timeout)
+    monkeypatch.setattr(asyncio, "wait_for", wait_for_after_dispatch)
     try:
         assert await invoke("post", boundary, grant) is None
         assert len(client._transport.calls) == 1
@@ -330,7 +340,7 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
         assert len(client._transport.calls) == 1
     finally:
         release.set()
-        await asyncio.to_thread(completed.wait, 1)
+        await asyncio.to_thread(completed.wait, 10)
         await asyncio.sleep(0.02)
 
 
