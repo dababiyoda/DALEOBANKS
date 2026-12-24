@@ -3,6 +3,7 @@ Twitter/X API Client wrapper using Tweepy v2
 """
 
 import asyncio
+import threading
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -246,6 +247,10 @@ class XClient:
                     logger.exception("Disarming after receipt failure failed")
                 return False
 
+        # Set when the deadline passes while the transport call may still run. That call holds the authority store, so
+        # a revocation can time out behind it; the worker thread then finishes the revocation once the call ends.
+        abandoned, revoked = threading.Event(), threading.Event()
+
         def stop_after_failure(reason):
             # Disarm before a revocation may wait on another in-flight SQLite
             # reservation. Never keep LIVE true while remote outcome is unknown.
@@ -260,6 +265,7 @@ class XClient:
                     if gov.get("grant_id"):
                         get_capability_service().revoke(session, gov["grant_id"],
                             revoked_by="system", reason=reason)
+                revoked.set()
             except Exception:
                 logger.exception("Unknown outcome grant revocation could not be completed")
 
@@ -378,9 +384,17 @@ class XClient:
                     stop_after_failure("execution_reservation_unavailable")
                 return GATED
 
+        def attempt():
+            try:
+                return guarded_call()
+            finally:
+                if abandoned.is_set() and not revoked.is_set():
+                    stop_after_failure("external_outcome_unknown")
+
         try:
-            return await asyncio.wait_for(asyncio.to_thread(guarded_call), timeout=timeout)
+            return await asyncio.wait_for(asyncio.to_thread(attempt), timeout=timeout)
         except (asyncio.TimeoutError, asyncio.CancelledError):
+            abandoned.set()
             await asyncio.to_thread(unknown, "timeout_or_cancellation")
             return GATED
 
