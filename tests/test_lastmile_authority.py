@@ -305,15 +305,19 @@ async def test_receipt_failure_stops_and_never_refunds_authority(boundary, monke
 
 
 async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch):
+    """Start the deadline clock only once the transport call begins (a deadline that passes before the worker runs
+    safely refuses the write with zero calls), then verify the timed-out call is unknown and cannot blindly retry."""
     import threading
     client, ledger, _ = boundary
     grant = issue("post", boundary)
+    started = threading.Event()
     release = threading.Event()
     completed = threading.Event()
     original_result = client._transport.result
     def held_result(kind, payload):
         value = original_result(kind, payload)
-        release.wait(1)
+        started.set()
+        release.wait(2)
         completed.set()
         return value
     monkeypatch.setattr(client._transport, "result", held_result)
@@ -321,8 +325,17 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
     async def short_timeout(**kwargs):
         return await execute(**kwargs, timeout=0.02)
     monkeypatch.setattr(client, "_execute_write", short_timeout)
+    wait_for = asyncio.wait_for
+    async def deadline_after_call(work, timeout):
+        # Start the clock once the call is made: a deadline that passes first refuses the write, and nothing is sent.
+        task = asyncio.ensure_future(work)
+        while not started.is_set() and not task.done():
+            await asyncio.sleep(0.005)
+        return await wait_for(task, timeout)
+    monkeypatch.setattr(asyncio, "wait_for", deadline_after_call)
     try:
         assert await invoke("post", boundary, grant) is None
+        assert started.is_set()
         assert len(client._transport.calls) == 1
         assert grant.revocation_status == "revoked" and get_config().LIVE is False
         assert any(r["payload"].get("outcome") == "unknown" for r in ledger.replay("external_execution_result"))
@@ -330,8 +343,45 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
         assert len(client._transport.calls) == 1
     finally:
         release.set()
-        await asyncio.to_thread(completed.wait, 1)
+        await asyncio.to_thread(completed.wait, 30)
         await asyncio.sleep(0.02)
+
+
+async def test_a_call_that_outlasts_the_revocation_wait_still_ends_with_its_grant_revoked(boundary, monkeypatch):
+    """The hung call holds the authority store, so the revocation at the deadline gives up. Before the fix nothing
+    tried again and the grant stayed active; now the worker thread revokes it when the call ends."""
+    import sqlite3
+    import threading
+    from services import authority_state
+    client, ledger, _ = boundary
+    grant = issue("post", boundary)
+    started, release = threading.Event(), threading.Event()
+    original_result, connect = client._transport.result, sqlite3.connect
+    def held_result(kind, payload):
+        value = original_result(kind, payload)
+        started.set()
+        release.wait(30)
+        return value
+    monkeypatch.setattr(client._transport, "result", held_result)
+    execute = client._execute_write
+    async def deadline_after_the_call_starts(**kwargs):
+        attempt = asyncio.ensure_future(execute(**kwargs, timeout=60))
+        assert await asyncio.to_thread(started.wait, 30)
+        monkeypatch.setattr(authority_state.sqlite3, "connect", lambda *a, **k: connect(*a, **{**k, "timeout": 0.05}))
+        attempt.cancel()                     # handled exactly as the deadline is
+        return await attempt
+    monkeypatch.setattr(client, "_execute_write", deadline_after_the_call_starts)
+    try:
+        assert await invoke("post", boundary, grant) is None
+        assert grant.revocation_status == "active" and get_config().LIVE is False      # disarmed, not yet revoked
+    finally:
+        release.set()
+    for _ in range(300):
+        if grant.revocation_status == "revoked":
+            break
+        await asyncio.sleep(0.02)
+    assert grant.revocation_status == "revoked" and len(client._transport.calls) == 1
+    assert ledger.replay("capability_revoked")[-1]["payload"]["reason"] == "external_outcome_unknown"
 
 
 @pytest.mark.parametrize("platform", ["linkedin", "mastodon"])
