@@ -138,8 +138,8 @@ def authorize_write(
 def _check_prepared_locked(decision: PublishDecision, db) -> bool:
     """Recheck the exact reservation after its receipt, without spending again.
 
-    A one-use grant is normally exhausted here. Revocation, later scope changes,
-    a different consumed use, a broken ledger or unreadable safety block the raw
+    A one-use grant is normally exhausted here. Revocation, a draft withdrawn
+    since authorization, later scope changes, a different consumed use, a broken ledger or unreadable safety block the raw
     call. Once the platform has accepted a call, revocation cannot unsend it.
     """
     from config import get_config
@@ -147,6 +147,7 @@ def _check_prepared_locked(decision: PublishDecision, db) -> bool:
     from db.session import get_db_session
     from services.authority_state import stored_scope
     from services.capability import approval_digest, get_capability_service, scope_for_grant
+    from services.decision_supersession import publication_block
     from services.execution_scope import finite_cost
     from services.ledger import get_kill_switch
     from services.logging_utils import get_logger
@@ -224,7 +225,9 @@ def _check_prepared_locked(decision: PublishDecision, db) -> bool:
         service._safety(decision.grant_id)
         if get_config().LIVE is not True or datetime.now(UTC) >= scope.end:
             return False
-        return True
+        # Last, so nothing but the raw call follows it. A withdrawal applied later is
+        # acknowledged only after this reservation ends (decision_supersession.serve_stdin).
+        return publication_block(scope.resource) is None
     except Exception:
         get_logger(__name__).exception("Prepared authority recheck failed closed")
         return False

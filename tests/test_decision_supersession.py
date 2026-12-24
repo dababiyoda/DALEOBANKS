@@ -1,11 +1,17 @@
 """DALEOBANKS's receiving leg: a reversed decision withdraws its drafts and blocks their publication."""
+import io
 import json
+import os
 import secrets
+import subprocess
+import sys
+import threading
 
 import pytest
 
 from adapters import bridge_transport as bt
 from adapters import supersession_inbox as si
+from tests.test_lastmile_authority import boundary, invoke, issue  # noqa: F401 - boundary is a fixture
 
 LINEAGE = "pilot:00000000000d"
 
@@ -86,3 +92,94 @@ def test_publish_seam_refuses_a_withdrawn_draft_before_any_grant_use(organ):
     from services.publish_authority import authorize_write
     decision = authorize_write(action_type="post", resource="draft-1", target="x", grant_id="g-1")
     assert not decision.allowed and decision.reason == "draft_withdrawn_by_supersession"
+
+
+WITHDRAW = [{"id": "draft-1", "kind": "draft", "disposition": "withdrawn"}]
+
+
+async def test_a_draft_withdrawn_after_authorization_is_never_sent(organ, boundary, monkeypatch):
+    """The withdrawal lands between spending the grant and the raw call, where only the final recheck can see it."""
+    ds = organ
+    client, ledger, _ = boundary
+    grant = issue("post", boundary)
+    record = ledger.record
+
+    def withdraw_once_prepared(event, payload, *args, **kwargs):
+        entry = record(event, payload, *args, **kwargs)
+        if event == "external_execution_prepared":
+            receive(ds, *message(2, WITHDRAW))
+        return entry
+    monkeypatch.setattr(ledger, "record", withdraw_once_prepared)
+    await invoke("post", boundary, grant)
+    assert ds.publication_block("draft-1") == "draft_withdrawn_by_supersession"
+    assert client._transport.calls == []
+
+
+async def test_a_draft_no_supersession_names_is_still_sent(organ, boundary):
+    receive(organ, *message(2, [{"id": "draft-9", "kind": "draft", "disposition": "withdrawn"}]))
+    await invoke("post", boundary, issue("post", boundary))
+    assert len(boundary[0]._transport.calls) == 1
+
+
+@pytest.mark.parametrize("kind", ["dangling link", "link loop", "parent is a file", "directory"])
+def test_an_inbox_that_cannot_be_reached_withholds_every_publication(organ, tmp_path, monkeypatch, kind):
+    state = tmp_path / "odd.jsonl"
+    if kind == "dangling link":
+        state.symlink_to(tmp_path / "gone")
+    elif kind == "link loop":
+        state.symlink_to(state)
+    elif kind == "parent is a file":
+        (tmp_path / "file").write_text("")
+        state = tmp_path / "file" / "inbox.jsonl"
+    else:
+        state.mkdir()
+    monkeypatch.setenv(organ.STATE_ENV, str(state))
+    assert (organ.publication_block("any-draft") or "").startswith("decision_basis_unverifiable")
+
+
+def test_a_failure_while_reading_dispositions_withholds_the_publication(organ, monkeypatch):
+    receive(organ, *message(2, WITHDRAW))
+
+    def broken(self, dependent_id):
+        raise OSError("read failed")
+    monkeypatch.setattr(si.SupersessionInbox, "disposition_of", broken)
+    assert organ.publication_block("draft-1") == "decision_basis_unverifiable: OSError"
+
+
+def test_nothing_received_yet_blocks_nothing(organ):
+    assert organ.publication_block("any-draft") is None
+
+
+def test_the_acknowledgment_waits_for_a_publication_in_flight(organ, boundary, monkeypatch):
+    """The withdrawal takes effect at once; "applied" is said only when no publication can still be on its way."""
+    ds = organ
+    from services.authority_state import authority_transaction
+    headers, raw = message(2, WITHDRAW)
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"headers": headers, "body": raw.decode()})))
+    monkeypatch.setattr(sys, "stdout", out)
+    reached = threading.Event()
+    wait = ds._wait_for_publications_in_flight
+
+    def waiting():
+        reached.set()
+        wait()
+    monkeypatch.setattr(ds, "_wait_for_publications_in_flight", waiting)
+    receiver = threading.Thread(target=ds.serve_stdin)
+    with authority_transaction(boundary[1].path):
+        receiver.start()
+        assert reached.wait(10)
+        assert ds.publication_block("draft-1") == "draft_withdrawn_by_supersession"
+        receiver.join(0.3)
+        assert receiver.is_alive() and out.getvalue() == ""
+    receiver.join(10)
+    assert json.loads(json.loads(out.getvalue())["body"])["status"] == "applied"
+
+
+def test_the_served_acknowledgment_is_the_only_output(organ, tmp_path):
+    headers, raw = message(2, WITHDRAW)
+    done = subprocess.run([sys.executable, "-c", "from services.decision_supersession import serve_stdin; serve_stdin()"],
+                          input=json.dumps({"headers": headers, "body": raw.decode()}), text=True, capture_output=True,
+                          timeout=60, env={**os.environ, "AUTHORITY_DB_PATH": str(tmp_path / "authority.sqlite3")})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(json.loads(done.stdout)["body"])["status"] == "applied"
