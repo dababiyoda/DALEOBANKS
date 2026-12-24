@@ -1,6 +1,8 @@
 """Attack the HTTP envelope while preserving the authenticated transport core."""
 import hashlib
 import json
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -106,13 +108,28 @@ def test_clock_skew_can_be_narrowed(configured, monkeypatch):
         verify(value)
 
 
+def kernel_requirements(root: Path) -> dict[str, list[str]]:
+    """Every active requirement on the Kernel boundary package, per file that installs it. Comments do not count."""
+    lines = [line.split(" #")[0].strip() for line in (root / "requirements.txt").read_text().splitlines()]
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    declared = [*project.get("dependencies", []),
+                *(dep for group in project.get("optional-dependencies", {}).values() for dep in group)]
+    found = {"requirements.txt": lines, "pyproject.toml": declared}
+    found = {source: [dep for dep in deps if re.match(r"uniimente[-_.]kernel[-_.]boundaries\b", dep, re.I)]
+             for source, deps in found.items()}
+    return found
+
+
 def test_local_contract_bytes_are_pinned():
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "contracts/bridge-http-v1.json").read_text())
     assert hashlib.sha256(Path(wire.__file__).read_bytes()).hexdigest() == manifest["implementation_sha256"]
     assert wire.PROTOCOL_VERSION == manifest["http_protocol"]
     assert wire.SIGNATURE_VERSION == manifest["signature_version"]
-    assert manifest["kernel_boundary_pin"] in (root / "requirements.txt").read_text()
+    expected = ("uniimente-kernel-boundaries @ https://github.com/dababiyoda/uniimente-kernel/archive/"
+                f"{manifest['kernel_boundary_pin']}.tar.gz")
+    for source, found in kernel_requirements(root).items():
+        assert found == [expected], source
 
 
 def test_canonical_logical_digest_changes_only_with_intent():

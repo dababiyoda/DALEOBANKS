@@ -63,16 +63,19 @@ def publication_block(draft_id: str) -> str | None:
     since DALEOBANKS cannot then establish whether any draft's decision basis is still valid."""
     if not os.environ.get(STATE_ENV):
         return None
-    if not os.path.exists(os.environ[STATE_ENV]):
-        return None                                # configured, nothing received yet: no draft depends on one
     try:
+        try:
+            # lstat, not exists(): exists() also says no for a dangling link or a directory it may not read.
+            os.lstat(os.environ[STATE_ENV])
+        except FileNotFoundError:
+            return None                            # configured, nothing received yet: no draft depends on one
         inbox = open_inbox(read_only=True)
+        try:
+            row = inbox.disposition_of(draft_id) if draft_id else None
+        finally:
+            inbox.close()
     except Exception as exc:                       # noqa: BLE001 - any failure to read is a reason to withhold
         return f"decision_basis_unverifiable: {type(exc).__name__}"
-    try:
-        row = inbox.disposition_of(draft_id) if draft_id else None
-    finally:
-        inbox.close()
     # A replacement held for the founder may be published, but only through the founder's own grant (checked by
     # the caller); every other disposition the revised decision gave this draft withholds it.
     if row is None or row["disposition"] in ("stands", "held_for_founder"):
@@ -80,12 +83,25 @@ def publication_block(draft_id: str) -> str | None:
     return f"draft_{row['disposition']}_by_supersession"
 
 
+def _wait_for_publications_in_flight() -> None:
+    from services.authority_state import authority_transaction
+    from services.capability import get_capability_service
+    with authority_transaction(get_capability_service().ledger.path):
+        pass
+
+
 def serve_stdin() -> None:
-    """One message in (``{"headers", "body"}`` on stdin), one signed acknowledgment out (stdout)."""
+    """One message in (``{"headers", "body"}`` on stdin), one signed acknowledgment out (stdout).
+
+    The message is applied first, so it blocks every later publication at once. The acknowledgment then waits for
+    any publication already holding the authority reservation: once the Kernel reads "applied", no draft it
+    withdrew can still be on its way out. If that wait times out there is no acknowledgment, and the Kernel's
+    redelivery is answered ``duplicate`` after the same wait."""
     msg = json.loads(sys.stdin.read())
     inbox = open_inbox()
     try:
         ack = inbox.receive(msg["headers"], msg["body"].encode(), apply)
     finally:
         inbox.close()
+    _wait_for_publications_in_flight()
     print(json.dumps(ack))
