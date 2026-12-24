@@ -170,7 +170,9 @@ After the stack is running:
 
 ## Safety & operations notes
 - Keep `LIVE=false` until credentials and guardrails are fully validated.
-- Update `ALLOWED_ORIGINS` and `ALLOWED_IPS` before exposing publicly.
+- Update `ALLOWED_ORIGINS` and `ALLOWED_IPS` before exposing publicly. Behind a
+  hosting proxy also set `TRUST_PROXY_HOPS` (2 for one hosting proxy in front of
+  `server/index.ts`), or the allowlist sees the proxy's address.
 - Rotate `ADMIN_TOKEN` and `JWT_SECRET` regularly in production.
 - Every publish, identity change, lesson, and gate decision is recorded in a
   tamper-evident decision ledger (`data/decision_ledger.jsonl`). A broken
