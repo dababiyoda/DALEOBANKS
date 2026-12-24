@@ -305,8 +305,8 @@ async def test_receipt_failure_stops_and_never_refunds_authority(boundary, monke
 
 
 async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch):
-    """The deadline can pass before the worker thread has even made the call (a loaded machine), so the test waits for
-    the call itself, not for a fixed time: either way it happened once, its outcome is unknown, and no retry follows."""
+    """Start the deadline clock only once the transport call begins (a deadline that passes before the worker runs
+    safely refuses the write with zero calls), then verify the timed-out call is unknown and cannot blindly retry."""
     import threading
     client, ledger, _ = boundary
     grant = issue("post", boundary)
@@ -325,9 +325,17 @@ async def test_timeout_is_unknown_and_cannot_blindly_retry(boundary, monkeypatch
     async def short_timeout(**kwargs):
         return await execute(**kwargs, timeout=0.02)
     monkeypatch.setattr(client, "_execute_write", short_timeout)
+    wait_for = asyncio.wait_for
+    async def deadline_after_call(work, timeout):
+        # Start the clock once the call is made: a deadline that passes first refuses the write, and nothing is sent.
+        task = asyncio.ensure_future(work)
+        while not started.is_set() and not task.done():
+            await asyncio.sleep(0.005)
+        return await wait_for(task, timeout)
+    monkeypatch.setattr(asyncio, "wait_for", deadline_after_call)
     try:
         assert await invoke("post", boundary, grant) is None
-        assert await asyncio.to_thread(started.wait, 30)
+        assert started.is_set()
         assert len(client._transport.calls) == 1
         assert grant.revocation_status == "revoked" and get_config().LIVE is False
         assert any(r["payload"].get("outcome") == "unknown" for r in ledger.replay("external_execution_result"))
