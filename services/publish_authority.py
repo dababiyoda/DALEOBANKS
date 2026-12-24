@@ -69,6 +69,7 @@ def authorize_write(
     from db.models import AccountLane, ApprovalRequest, CapabilityGrant
     from db.session import get_db_session
     from services.capability import CapabilityError, approval_digest, get_capability_service, scope_for_grant
+    from services.decision_supersession import publication_block
     from services.provider_cost import validate_zero_cost_attestation
     from services.ledger import get_rate_governor
     from services.logging_utils import get_logger
@@ -79,9 +80,14 @@ def authorize_write(
     reason = ""
     if not grant_id or not resource:
         reason = "no_capability_grant"
-    elif (payload is None or not all((platform, account_lane_id, account_id,
-                                    target, trace_id, resource_type))):
-        reason = "incomplete_execution_scope"
+    else:
+        # A decision supersession may have withdrawn this draft; checked before any grant use is spent.
+        blocked = publication_block(resource)
+        if blocked:
+            reason = blocked
+        elif (payload is None or not all((platform, account_lane_id, account_id,
+                                          target, trace_id, resource_type))):
+            reason = "incomplete_execution_scope"
     if reason:
         service._reject(grant_id, reason)
         return PublishDecision(False, reason, grant_id)
